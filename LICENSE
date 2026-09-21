@@ -12,12 +12,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
 
-The software in this repository is an implementation of the MetaFS
-specification published at https://metafs.org (documentation licensed
-CC BY-SA 3.0, © MetaFS.org / René K. Müller). The extracted specification
-documents in docs/spec/ retain their upstream CC BY-SA 3.0 license and
-attribution.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE

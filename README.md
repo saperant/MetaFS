@@ -56,8 +56,13 @@ FUSE3, libpq, libmariadb.
   Architecture: entities, ports, use cases, adapters
 * [docs/plans/security.md](docs/plans/security.md) — security plan
 
-## License notes
+## License
 
-The extracted documentation in `docs/spec/` is CC BY-SA 3.0, © MetaFS.org /
-René K. Müller (2013–2019). Code in this repository is licensed under the
-project license (see LICENSE).
+Code in this repository is licensed under the MIT License (see
+[LICENSE](LICENSE)).
+
+The extracted specification documentation in `docs/spec/` retains its
+upstream license: CC BY-SA 3.0, © MetaFS.org / René K. Müller
+(2013–2019). MIT is compatible with using and redistributing that
+documentation under its own CC BY-SA terms; the two licenses apply to
+disjoint parts of the repository.
