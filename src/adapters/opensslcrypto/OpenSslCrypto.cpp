@@ -100,8 +100,9 @@ bool OpenSslCrypto::constantTimeEquals(const std::string& a,
     if (a.size() != b.size()) return false;
     volatile unsigned char diff = 0;
     for (size_t i = 0; i < a.size(); ++i)
-        diff |= static_cast<unsigned char>(a[i]) ^
-                static_cast<unsigned char>(b[i]);
+        diff |= static_cast<unsigned char>(
+            static_cast<unsigned char>(a[i]) ^
+            static_cast<unsigned char>(b[i]));
     return diff == 0;
 }
 

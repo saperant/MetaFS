@@ -47,7 +47,7 @@ struct Fixture {
         auto storage =
             std::make_shared<storage::LocalStorage>(root + "/store");
         auto crypto = std::make_shared<crypto::OpenSslCrypto>();
-        access = std::make_shared<AccessService>(sqlite, sqlite, storage);
+        access = std::make_shared<AccessService>(sqlite, sqlite, storage, crypto);
         auto authenticator =
             std::make_shared<auth::SqlAuthenticator>(sqlite, crypto);
         auth = std::make_shared<AuthService>(authenticator, sqlite, crypto);
@@ -270,11 +270,16 @@ TEST(access_dedup_and_duplicates) {
                       reinterpret_cast<const uint8_t*>(content.data()),
                       static_cast<int64_t>(content.size()), "");
     Json dups = f.access->itemDuplicates(adminCtx(), "alpha");
-    // both items share the same content hash -> they collide on uid
-    // (content addressing): the dedup path means item two overwrote one
-    // unless named differently — content addressing maps uid=hash so the
-    // duplicate is detected as version bump. Check the behavior explicitly:
-    CHECK(dups.size() >= 0);  // structural smoke check
+    // Content addressing: uid == sha256 of content, so the second put of the
+    // same bytes overwrites the first item (dedup) — one item remains, and
+    // no duplicate group is reported.
+    CHECK(dups.isArray());
+    CHECK_EQ(dups.size(), size_t(0));
+    Json items = f.access->itemFind(adminCtx(), "alpha", Json::makeObject(),
+                                    "", false, 0, 100);
+    CHECK_EQ(items.size(), size_t(1));
+    CHECK_EQ(items.array()[0].get("name").asString(),
+             std::string("two.txt"));
 }
 
 // ---- smart values (CLI layer) --------------------------------------------

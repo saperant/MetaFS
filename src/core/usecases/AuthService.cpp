@@ -19,7 +19,8 @@ AuthService::AuthService(std::shared_ptr<auth::Authenticator> authenticator,
 
 bool AuthService::validUsername(const std::string& username) {
     if (username.empty() || username.size() > 32) return false;
-    for (unsigned char c : username) {
+    for (char ch : username) {
+        unsigned char c = static_cast<unsigned char>(ch);
         bool ok = std::isalnum(c) || c == '_' || c == '-' || c == '.';
         if (!ok) return false;
     }
