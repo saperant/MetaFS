@@ -1,0 +1,18 @@
+function(metafs_add_test name sources)
+  add_executable(${name} ${sources})
+  target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/src
+                                             ${CMAKE_SOURCE_DIR}/tests)
+  target_link_libraries(${name} PRIVATE
+    metafs_accessapi metafs_cli metafs_localstorage metafs_sqlitedb
+    metafs_opensslcrypto metafs_sqlauth)
+  metafs_warnings(${name})
+  add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+metafs_add_test(test_entities test_entities.cpp)
+metafs_add_test(test_adapters test_adapters.cpp)
+metafs_add_test(test_access test_access.cpp)
+
+if(TARGET metafs_web)
+  target_link_libraries(test_access PRIVATE metafs_web)
+endif()

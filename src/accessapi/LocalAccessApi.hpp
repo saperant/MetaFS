@@ -1,0 +1,100 @@
+#pragma once
+
+#include "accessapi/IAccessApi.hpp"
+#include "core/usecases/AccessService.hpp"
+#include "core/usecases/AuthService.hpp"
+
+#include <memory>
+#include <string>
+
+namespace metafs {
+
+// In-process Access API: wires the concrete adapters (SQLite, local storage,
+// OpenSSL, SQL auth) into the use cases. Local mode: the SQL/storage access
+// dictates the user (the effective OS user), per docs/plans/security.md §2.
+class LocalAccessApi : public IAccessApi {
+public:
+    struct Options {
+        std::string root;   // storage root, default /var/lib/metafs
+        std::string dbPath; // SQLite database file, default <root>/metafs.db
+        bool authEnabled = false;  // network-style auth (register/login)
+    };
+
+    explicit LocalAccessApi(Options opts);
+
+    // ---- volumes ----
+    Json volumesList() override;
+    Json volumeCreate(const std::string& name) override;
+    bool volumeDrop(const std::string& name) override;
+    Json volumeInfo(const std::string& name) override;
+
+    // ---- items ----
+    Json itemPut(const std::string& vol, const std::string& name,
+                 const std::string& parentUid,
+                 const std::string& srcPath) override;
+    Json itemPutData(const std::string& vol, const std::string& name,
+                     const std::string& parentUid, const char* data,
+                     size_t len) override;
+    bool itemGet(const std::string& vol, const std::string& uid,
+                 const std::string& dstPath) override;
+    Json itemMeta(const std::string& vol, const std::string& uid) override;
+    Json itemMetaSet(const std::string& vol, const std::string& uid,
+                     const Json& patch,
+                     const std::vector<std::string>& removeKeys) override;
+    Json itemList(const std::string& vol,
+                  const std::string& parentUid) override;
+    Json itemFind(const std::string& vol, const Json& query,
+                  const std::string& sortKey, bool descending, int64_t skip,
+                  int64_t limit) override;
+    Json itemFullTextSearch(const std::string& vol,
+                            const std::string& term) override;
+    bool itemRm(const std::string& vol, const std::string& uid) override;
+    bool itemUndelete(const std::string& vol, const std::string& uid) override;
+    bool itemPurge(const std::string& vol, const std::string& uid) override;
+    Json itemTrash(const std::string& vol) override;
+    Json itemCopy(const std::string& vol, const std::string& uid,
+                  const std::string& newName,
+                  const std::string& newParentUid) override;
+    Json itemDuplicates(const std::string& vol) override;
+    Json itemHistogram(const std::string& vol, const std::string& key,
+                       double rangeStart, double rangeEnd,
+                       int64_t buckets) override;
+    Json itemRename(const std::string& vol, const std::string& uid,
+                    const std::string& newName) override;
+    Json itemMove(const std::string& vol, const std::string& uid,
+                  const std::string& newParentUid) override;
+    Json itemMkdir(const std::string& vol, const std::string& name,
+                   const std::string& parentUid) override;
+
+    // ---- maintenance ----
+    Json fsck(const std::string& vol,
+              const std::vector<std::string>& passes) override;
+    Json fsinfo(const std::string& vol) override;
+
+    // ---- auth ----
+    Json authRegister(const std::string& username, const std::string& secret,
+                     bool admin) override;
+    Json authLogin(const std::string& username,
+                   const std::string& secret) override;
+    bool authLogout(const std::string& token) override;
+    Json authVerify(const std::string& token) override;
+
+    const std::string& storageRoot() const { return storageRoot_; }
+
+private:
+    AuthContext ambientContext() const;
+
+    std::shared_ptr<db::ItemRepository> items_;
+    std::shared_ptr<db::FtsRepository> fts_;
+    std::shared_ptr<db::UserRepository> users_;
+    std::shared_ptr<storage::Storage> storage_;
+    std::shared_ptr<crypto::CryptoProvider> crypto_;
+    std::unique_ptr<AccessService> access_;
+    std::unique_ptr<AuthService> auth_;
+    bool authEnabled_;
+    std::string storageRoot_;
+    int64_t ambientUserId_ = 0;
+    std::string ambientUsername_;
+};
+
+} // namespace metafs

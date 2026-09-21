@@ -1,0 +1,50 @@
+#pragma once
+
+#include "accessapi/IAccessApi.hpp"
+
+#include <string>
+
+namespace metafs {
+
+// The `mfs` CLI (milestone 2, network support in milestone 5): all
+// subcommands operate through the Access API — locally (LocalAccessApi) or
+// over the network (RemoteAccessApi with --remote host:port).
+class Cli {
+public:
+    explicit Cli(AccessApiPtr api) : api_(std::move(api)) {}
+
+    int run(int argc, char** argv);
+
+private:
+    int cmdVolume(int argc, char** argv);
+    int cmdLs(int argc, char** argv);
+    int cmdFind(int argc, char** argv);
+    int cmdMeta(int argc, char** argv);
+    int cmdTag(int argc, char** argv);
+    int cmdPut(int argc, char** argv);
+    int cmdGet(int argc, char** argv);
+    int cmdRm(int argc, char** argv);
+    int cmdTrash(int argc, char** argv);
+    int cmdUndelete(int argc, char** argv);
+    int cmdPurge(int argc, char** argv);
+    int cmdCp(int argc, char** argv);
+    int cmdDup(int argc, char** argv);
+    int cmdMkdir(int argc, char** argv);
+    int cmdFsck(int argc, char** argv);
+    int cmdFsinfo(int argc, char** argv);
+    int cmdHist(int argc, char** argv);
+    int cmdLogin(int argc, char** argv);
+    int cmdUsers(int argc, char** argv);
+
+    void printItem(const Json& meta, bool longListing, bool json,
+                   const std::string& format);
+    void printItems(const Json& items, bool longListing, bool json,
+                    const std::string& format);
+    static void usage();
+
+    AccessApiPtr api_;
+    std::string volume_;
+    std::string token_;
+};
+
+} // namespace metafs

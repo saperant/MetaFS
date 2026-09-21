@@ -1,0 +1,91 @@
+#pragma once
+
+#include "accessapi/IAccessApi.hpp"
+
+#include <cstdint>
+#include <mutex>
+#include <string>
+
+namespace metafs {
+
+// Network Access API client: same IAccessApi surface, serialized as JSON
+// over a length-prefixed TCP protocol (see docs/plans/milestones.md M4).
+// Each call is a single request/response pair on a persistent connection.
+class RemoteAccessApi : public IAccessApi {
+public:
+    RemoteAccessApi(std::string host, uint16_t port);
+    ~RemoteAccessApi() override;
+
+    // ---- volumes ----
+    Json volumesList() override;
+    Json volumeCreate(const std::string& name) override;
+    bool volumeDrop(const std::string& name) override;
+    Json volumeInfo(const std::string& name) override;
+
+    // ---- items ----
+    Json itemPut(const std::string& vol, const std::string& name,
+                 const std::string& parentUid,
+                 const std::string& srcPath) override;
+    Json itemPutData(const std::string& vol, const std::string& name,
+                     const std::string& parentUid, const char* data,
+                     size_t len) override;
+    bool itemGet(const std::string& vol, const std::string& uid,
+                 const std::string& dstPath) override;
+    Json itemMeta(const std::string& vol, const std::string& uid) override;
+    Json itemMetaSet(const std::string& vol, const std::string& uid,
+                     const Json& patch,
+                     const std::vector<std::string>& removeKeys) override;
+    Json itemList(const std::string& vol,
+                  const std::string& parentUid) override;
+    Json itemFind(const std::string& vol, const Json& query,
+                  const std::string& sortKey, bool descending, int64_t skip,
+                  int64_t limit) override;
+    Json itemFullTextSearch(const std::string& vol,
+                            const std::string& term) override;
+    bool itemRm(const std::string& vol, const std::string& uid) override;
+    bool itemUndelete(const std::string& vol, const std::string& uid) override;
+    bool itemPurge(const std::string& vol, const std::string& uid) override;
+    Json itemTrash(const std::string& vol) override;
+    Json itemCopy(const std::string& vol, const std::string& uid,
+                  const std::string& newName,
+                  const std::string& newParentUid) override;
+    Json itemDuplicates(const std::string& vol) override;
+    Json itemHistogram(const std::string& vol, const std::string& key,
+                       double rangeStart, double rangeEnd,
+                       int64_t buckets) override;
+    Json itemRename(const std::string& vol, const std::string& uid,
+                    const std::string& newName) override;
+    Json itemMove(const std::string& vol, const std::string& uid,
+                  const std::string& newParentUid) override;
+    Json itemMkdir(const std::string& vol, const std::string& name,
+                   const std::string& parentUid) override;
+
+    // ---- maintenance ----
+    Json fsck(const std::string& vol,
+              const std::vector<std::string>& passes) override;
+    Json fsinfo(const std::string& vol) override;
+
+    // ---- auth ----
+    Json authRegister(const std::string& username, const std::string& secret,
+                     bool admin) override;
+    Json authLogin(const std::string& username,
+                   const std::string& secret) override;
+    bool authLogout(const std::string& token) override;
+    Json authVerify(const std::string& token) override;
+
+    void setToken(const std::string& token) { token_ = token; }
+
+private:
+    Json call(const std::string& method, const Json& args);
+    Json callChecked(const std::string& method, const Json& args);
+    void ensureConnected();
+    bool boolCall(const std::string& method, const Json& args);
+
+    std::string host_;
+    uint16_t port_;
+    int fd_ = -1;
+    std::string token_;
+    std::mutex mu_;
+};
+
+} // namespace metafs

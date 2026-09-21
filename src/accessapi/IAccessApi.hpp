@@ -1,0 +1,80 @@
+#pragma once
+
+#include "core/entities/Json.hpp"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace metafs {
+
+// The Access API (see docs/plans/architecture.md): the single contract used
+// by the C++ library, the CLI, FUSE, the network client/server and the web
+// server. LocalAccessApi implements it in-process; RemoteAccessApi
+// implements it over the network protocol.
+class IAccessApi {
+public:
+    virtual ~IAccessApi() = default;
+
+    // ---- volumes ----
+    virtual Json volumesList() = 0;
+    virtual Json volumeCreate(const std::string& name) = 0;
+    virtual bool volumeDrop(const std::string& name) = 0;
+    virtual Json volumeInfo(const std::string& name) = 0;
+
+    // ---- items ----
+    virtual Json itemPut(const std::string& vol, const std::string& name,
+                         const std::string& parentUid,
+                         const std::string& srcPath) = 0;
+    virtual Json itemPutData(const std::string& vol, const std::string& name,
+                             const std::string& parentUid, const char* data,
+                             size_t len) = 0;
+    virtual bool itemGet(const std::string& vol, const std::string& uid,
+                         const std::string& dstPath) = 0;
+    virtual Json itemMeta(const std::string& vol, const std::string& uid) = 0;
+    virtual Json itemMetaSet(const std::string& vol, const std::string& uid,
+                             const Json& patch,
+                             const std::vector<std::string>& removeKeys) = 0;
+    virtual Json itemList(const std::string& vol,
+                          const std::string& parentUid) = 0;
+    virtual Json itemFind(const std::string& vol, const Json& query,
+                          const std::string& sortKey, bool descending,
+                          int64_t skip, int64_t limit) = 0;
+    virtual Json itemFullTextSearch(const std::string& vol,
+                                    const std::string& term) = 0;
+    virtual bool itemRm(const std::string& vol, const std::string& uid) = 0;
+    virtual bool itemUndelete(const std::string& vol,
+                              const std::string& uid) = 0;
+    virtual bool itemPurge(const std::string& vol, const std::string& uid) = 0;
+    virtual Json itemTrash(const std::string& vol) = 0;
+    virtual Json itemCopy(const std::string& vol, const std::string& uid,
+                          const std::string& newName,
+                          const std::string& newParentUid) = 0;
+    virtual Json itemDuplicates(const std::string& vol) = 0;
+    virtual Json itemHistogram(const std::string& vol, const std::string& key,
+                               double rangeStart, double rangeEnd,
+                               int64_t buckets) = 0;
+    virtual Json itemRename(const std::string& vol, const std::string& uid,
+                            const std::string& newName) = 0;
+    virtual Json itemMove(const std::string& vol, const std::string& uid,
+                          const std::string& newParentUid) = 0;
+    virtual Json itemMkdir(const std::string& vol, const std::string& name,
+                           const std::string& parentUid) = 0;
+
+    // ---- maintenance ----
+    virtual Json fsck(const std::string& vol,
+                      const std::vector<std::string>& passes) = 0;
+    virtual Json fsinfo(const std::string& vol) = 0;
+
+    // ---- auth (network mode; local mode uses ambient context) ----
+    virtual Json authRegister(const std::string& username,
+                              const std::string& secret, bool admin) = 0;
+    virtual Json authLogin(const std::string& username,
+                           const std::string& secret) = 0;
+    virtual bool authLogout(const std::string& token) = 0;
+    virtual Json authVerify(const std::string& token) = 0;
+};
+
+using AccessApiPtr = std::shared_ptr<IAccessApi>;
+
+} // namespace metafs

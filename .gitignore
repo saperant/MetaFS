@@ -1,0 +1,10 @@
+build/
+*.o
+*.a
+*.so
+*.db
+*.db-wal
+*.db-shm
+CMakeCache.txt
+CMakeFiles/
+Testing/

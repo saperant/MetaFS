@@ -1,0 +1,652 @@
+#include "core/usecases/AccessService.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace metafs {
+namespace {
+int64_t nowSec() { return static_cast<int64_t>(::time(nullptr)); }
+std::string toLower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    return s;
+}
+// Folder items have no content; derive a unique uid from name + time +
+// monotonic counter.
+std::string folderUid(const std::string& name) {
+    static std::atomic<int64_t> counter{0};
+    int64_t seq = counter.fetch_add(1) + 1;
+    std::string seed = name + "|" + std::to_string(::time(nullptr)) + "|" +
+                       std::to_string(seq) + "|" +
+                       std::to_string(::clock());
+    unsigned long long h = 1469598103934665603ULL;
+    for (unsigned char c : seed) {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    char buf[65];
+    for (int i = 0; i < 16; ++i) {
+        h ^= h << 13;
+        h ^= h >> 7;
+        h ^= h << 17;
+        std::snprintf(buf + i * 4, 5, "%04llx", h & 0xFFFFULL);
+    }
+    buf[64] = 0;
+    return std::string(buf);
+}
+bool textMime(const std::string& mime) {
+    return mime == "text/plain" || mime == "text/html" ||
+           mime == "text/markdown" || mime == "text/css" ||
+           mime == "text/xml" || mime == "application/json";
+}
+} // namespace
+AccessService::AccessService(std::shared_ptr<db::ItemRepository> items,
+                             std::shared_ptr<db::FtsRepository> fts,
+                             std::shared_ptr<storage::Storage> storage)
+    : items_(std::move(items)), fts_(std::move(fts)),
+      storage_(std::move(storage)) {}
+bool AccessService::validVolumeName(const std::string& name) {
+    if (name.empty() || name.size() > 64) return false;
+    for (char c : name) {
+        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                  c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+bool AccessService::validUid(const std::string& uid) {
+    if (uid.size() != 64) return false;
+    for (char c : uid)
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    return true;
+}
+std::string AccessService::guessMime(const std::string& name) {
+    auto dot = name.rfind('.');
+    if (dot == std::string::npos) return "application/octet-stream";
+    std::string ext = toLower(name.substr(dot + 1));
+    if (ext == "txt" || ext == "text" || ext == "log") return "text/plain";
+    if (ext == "html" || ext == "htm") return "text/html";
+    if (ext == "css") return "text/css";
+    if (ext == "json") return "application/json";
+    if (ext == "xml") return "text/xml";
+    if (ext == "md") return "text/markdown";
+    if (ext == "jpg" || ext == "jpeg") return "image/jpeg";
+    if (ext == "png") return "image/png";
+    if (ext == "gif") return "image/gif";
+    if (ext == "svg") return "image/svg+xml";
+    if (ext == "pdf") return "application/pdf";
+    if (ext == "zip") return "application/zip";
+    if (ext == "gz") return "application/gzip";
+    if (ext == "tar") return "application/x-tar";
+    if (ext == "mp3") return "audio/mpeg";
+    if (ext == "ogg") return "application/ogg";
+    if (ext == "ogv") return "video/ogg";
+    if (ext == "mp4") return "video/mp4";
+    if (ext == "webm") return "video/webm";
+    if (ext == "wav") return "audio/x-wav";
+    return "application/octet-stream";
+}
+std::vector<std::string> AccessService::tokenize(const std::string& text) {
+    std::vector<std::string> words;
+    std::string cur;
+    for (unsigned char c : text) {
+        if (std::isalnum(c)) {
+            cur += static_cast<char>(std::tolower(c));
+        } else if (!cur.empty()) {
+            words.push_back(cur);
+            cur.clear();
+        }
+    }
+    if (!cur.empty()) words.push_back(cur);
+    return words;
+}
+// ---- authorization ------------------------------------------------------
+bool AccessService::matchesMode(const AuthContext& ctx, const Item& item,
+                                int64_t wantBits) {
+    // Owner bits (0700) for the creating user; group mapping deferred
+    // (security plan §8); world bits (07) for everyone else.
+    int64_t mode = item.mode();
+    bool isOwner = !item.owner().empty() && item.owner() == ctx.username;
+    int64_t mask = isOwner ? 0700 : 07;
+    return (mode & mask & wantBits) != 0;
+}
+void AccessService::checkRead(const AuthContext& ctx, const Item& item) {
+    if (ctx.isAdmin) return;
+    if (item.owner().empty()) return;  // unowned items are world-readable
+    if (!matchesMode(ctx, item, 04))
+        throw Error(Errc::Permission,
+                    "read denied for user '" + ctx.username + "'");
+}
+void AccessService::checkWrite(const AuthContext& ctx, const Item& item) {
+    if (ctx.isAdmin) return;
+    if (item.owner().empty()) return;
+    if (!matchesMode(ctx, item, 02))
+        throw Error(Errc::Permission,
+                    "write denied for user '" + ctx.username + "'");
+}
+// ---- volumes ------------------------------------------------------------
+void AccessService::requireVolume(const std::string& name) {
+    if (!validVolumeName(name))
+        throw Error(Errc::Invalid, "invalid volume name: " + name);
+    if (!items_->volumeExists(name))
+        throw Error(Errc::NoVolume, "no such volume: " + name);
+}
+Json AccessService::volumesList() {
+    Json out = Json::makeArray();
+    for (const auto& v : items_->volumes()) {
+        Json info = Json::makeObject();
+        info.set("name", v);
+        info.set("uid", items_->volumeUid(v));
+        info.set("ctime", static_cast<double>(items_->volumeCtime(v)));
+        out.push(info);
+    }
+    return out;
+}
+Json AccessService::volumeCreate(const AuthContext& ctx,
+                                 const std::string& name) {
+    if (!validVolumeName(name))
+        throw Error(Errc::Invalid, "invalid volume name: " + name);
+    if (items_->volumeExists(name))
+        throw Error(Errc::Exists, "volume already exists: " + name);
+    std::string uid = folderUid(name);
+    items_->createVolume(name, uid, nowSec(), ctx.userId);
+    Json out = Json::makeObject();
+    out.set("name", name);
+    out.set("uid", uid);
+    out.set("ctime", static_cast<double>(nowSec()));
+    return out;
+}
+bool AccessService::volumeDrop(const AuthContext& ctx, const std::string& name) {
+    requireVolume(name);
+    if (!ctx.isAdmin && items_->volumeOwner(name) != ctx.userId)
+        throw Error(Errc::Permission, "only the owner can drop a volume");
+    for (const auto& item : items_->allItems(name, true)) {
+        if (!item.isFolder() && !item.hash().empty())
+            storage_->remove(name, item.hash());
+        fts_->remove(name, item.uid());
+    }
+    return items_->dropVolume(name);
+}
+Json AccessService::volumeInfo(const AuthContext& ctx, const std::string& name) {
+    (void)ctx;
+    requireVolume(name);
+    Json out = Json::makeObject();
+    out.set("name", name);
+    out.set("uid", items_->volumeUid(name));
+    out.set("ctime", static_cast<double>(items_->volumeCtime(name)));
+    out.set("items", static_cast<double>(items_->countItems(name)));
+    out.set("fts_words", static_cast<double>(fts_->wordCount(name)));
+    return out;
+}
+// ---- items --------------------------------------------------------------
+Item AccessService::loadItem(const std::string& vol, const std::string& uid) {
+    if (!validUid(uid)) throw Error(Errc::Invalid, "invalid uid");
+    auto item = items_->getItem(vol, uid);
+    if (!item) throw Error(Errc::NoEntry, "no such item: " + uid);
+    return *item;
+}
+Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
+                            const std::string& parentUid,
+                            const std::string& name, const uint8_t* data,
+                            int64_t size, const std::string& mimeIn) {
+    requireVolume(vol);
+    if (name.empty() || name == "." || name == "..")
+        throw Error(Errc::Invalid, "invalid item name");
+    if (parentUid != "0") {
+        Item parent = loadItem(vol, parentUid);
+        if (!parent.isFolder())
+            throw Error(Errc::Invalid, "parent is not a folder");
+        checkWrite(ctx, parent);
+    }
+    std::string mime = mimeIn.empty() ? guessMime(name) : mimeIn;
+    std::string hash = storage_->put(vol, data, size);
+    if (hash.empty()) throw Error(Errc::Io, "failed to store content");
+    auto existing = items_->getItem(vol, hash);
+    int64_t version = 1;
+    int64_t mtime = nowSec();
+    if (existing && !existing->deleted()) {
+        // dedup: same content already stored as an item -> bump version
+        version = existing->version() + 1;
+    }
+    Json meta = Json::makeObject();
+    meta.set("uid", hash);
+    meta.set("name", name);
+    meta.set("parent", parentUid);
+    meta.set("type", "node");
+    meta.set("size", static_cast<double>(size));
+    meta.set("hash", hash);
+    meta.set("mime", mime);
+    meta.set("mode", 0644);
+    meta.set("owner", ctx.username);
+    meta.set("version", static_cast<double>(version));
+    int64_t t = nowSec();
+    meta.set("otime", static_cast<double>(t));
+    meta.set("ctime", static_cast<double>(t));
+    meta.set("mtime", static_cast<double>(mtime));
+    meta.set("utime", static_cast<double>(t));
+    meta.set("atime", static_cast<double>(t));
+    Item item(meta);
+    item.setUid(hash);
+    items_->upsertItem(vol, item);
+    indexItemText(vol, item);
+    return meta;
+}
+Json AccessService::itemPutFolder(const AuthContext& ctx, const std::string& vol,
+                                  const std::string& parentUid,
+                                  const std::string& name) {
+    requireVolume(vol);
+    if (name.empty() || name == "." || name == "..")
+        throw Error(Errc::Invalid, "invalid folder name");
+    if (parentUid != "0") {
+        Item parent = loadItem(vol, parentUid);
+        if (!parent.isFolder())
+            throw Error(Errc::Invalid, "parent is not a folder");
+        checkWrite(ctx, parent);
+    }
+    std::string uid = folderUid(name);
+    Json meta = Json::makeObject();
+    meta.set("uid", uid);
+    meta.set("name", name);
+    meta.set("parent", parentUid);
+    meta.set("type", "folder");
+    meta.set("size", 0);
+    meta.set("mode", 0755);
+    meta.set("owner", ctx.username);
+    int64_t t = nowSec();
+    meta.set("ctime", static_cast<double>(t));
+    meta.set("mtime", static_cast<double>(t));
+    meta.set("utime", static_cast<double>(t));
+    meta.set("atime", static_cast<double>(t));
+    Item item(meta);
+    item.setUid(uid);
+    items_->upsertItem(vol, item);
+    return meta;
+}
+bool AccessService::itemGet(const AuthContext& ctx, const std::string& vol,
+                            const std::string& uid, const std::string& dstPath) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, item);
+    if (item.isFolder()) throw Error(Errc::Invalid, "item is a folder");
+    std::FILE* f = std::fopen(dstPath.c_str(), "wb");
+    if (!f) throw Error(Errc::Io, "cannot open destination: " + dstPath);
+    int64_t total = storage_->copyTo(
+        vol, item.hash(), [&f](const uint8_t* buf, int64_t n) {
+            std::fwrite(buf, 1, static_cast<size_t>(n), f);
+        });
+    std::fclose(f);
+    if (total < 0) throw Error(Errc::Io, "failed to read content");
+    Json meta = item.meta();
+    int64_t t = nowSec();
+    meta.set("atime", static_cast<double>(t));
+    items_->upsertItem(vol, Item(meta));
+    return true;
+}
+Json AccessService::itemMeta(const AuthContext& ctx, const std::string& vol,
+                             const std::string& uid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, item);
+    return item.meta();
+}
+Json AccessService::itemMetaSet(const AuthContext& ctx, const std::string& vol,
+                                const std::string& uid, const Json& patch,
+                                const std::vector<std::string>& removeKeys) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, item);
+    Json meta = item.meta();
+    meta.merge(patch);
+    for (const auto& key : removeKeys) meta.removePath(key);
+    // system-controlled keys stay consistent (per spec: ctime/utime/atime are
+    // system controlled; mtime/otime may be set by the user)
+    meta.set("utime", static_cast<double>(nowSec()));
+    meta.set("uid", uid);
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    indexItemText(vol, updated);
+    return meta;
+}
+Json AccessService::itemList(const AuthContext& ctx, const std::string& vol,
+                             const std::string& parentUid) {
+    requireVolume(vol);
+    Json out = Json::makeArray();
+    for (const auto& item : items_->allItems(vol, false)) {
+        if (item.parent() != parentUid) continue;
+        checkRead(ctx, item);
+        Json meta = item.meta();
+        meta.set("uid", item.uid());
+        out.push(meta);
+    }
+    return out;
+}
+Json AccessService::itemFind(const AuthContext& ctx, const std::string& vol,
+                             const Json& query, const std::string& sortKey,
+                             bool descending, int64_t skip, int64_t limit) {
+    requireVolume(vol);
+    Query q(query);
+    std::vector<Json> hits;
+    for (const auto& item : items_->allItems(vol, false)) {
+        try {
+            if (!q.matches(item.meta())) continue;
+        } catch (const Error&) {
+            throw;
+        }
+        checkRead(ctx, item);
+        Json meta = item.meta();
+        meta.set("uid", item.uid());
+        hits.push_back(meta);
+    }
+    if (!sortKey.empty()) {
+        std::stable_sort(hits.begin(), hits.end(),
+                         [sortKey, descending](const Json& a, const Json& b) {
+                             Json x = a.getPath(sortKey);
+                             Json y = b.getPath(sortKey);
+                             double xa = x.isNumber() ? x.asNumber() : 0;
+                             double ya = y.isNumber() ? y.asNumber() : 0;
+                             bool less;
+                             if (x.isString() && y.isString()) {
+                                 less = x.asString() < y.asString();
+                             } else {
+                                 less = xa < ya;
+                             }
+                             return descending ? !less && !(xa == ya && x == y)
+                                               : less;
+                         });
+    }
+    Json out = Json::makeArray();
+    int64_t skipped = 0;
+    int64_t taken = 0;
+    for (const auto& h : hits) {
+        if (skipped < skip) {
+            ++skipped;
+            continue;
+        }
+        if (limit >= 0 && taken >= limit) break;
+        out.push(h);
+        ++taken;
+    }
+    return out;
+}
+Json AccessService::itemFullTextSearch(const AuthContext& ctx,
+                                       const std::string& vol,
+                                       const std::string& term) {
+    requireVolume(vol);
+    std::vector<std::string> words = tokenize(term);
+    if (words.empty()) return Json::makeArray();
+    std::set<std::string> uids;
+    for (const auto& w : words) {
+        for (const auto& uid : fts_->find(vol, w)) uids.insert(uid);
+    }
+    Json out = Json::makeArray();
+    for (const auto& uid : uids) {
+        auto item = items_->getItem(vol, uid);
+        if (!item || item->deleted()) continue;
+        checkRead(ctx, *item);
+        Json meta = item->meta();
+        meta.set("uid", uid);
+        out.push(meta);
+    }
+    return out;
+}
+bool AccessService::itemRm(const AuthContext& ctx, const std::string& vol,
+                           const std::string& uid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, item);
+    if (item.isFolder() && items_->countItems(vol) > 0) {
+        // refuse removing a non-empty folder only if it has children
+        for (const auto& c : items_->allItems(vol, false))
+            if (c.parent() == uid)
+                throw Error(Errc::Invalid, "folder not empty");
+    }
+    Json meta = item.meta();
+    meta.set("deleted", true);
+    meta.set("utime", static_cast<double>(nowSec()));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    fts_->remove(vol, uid);
+    return true;
+}
+bool AccessService::itemUndelete(const AuthContext& ctx, const std::string& vol,
+                                 const std::string& uid) {
+    requireVolume(vol);
+    auto opt = items_->getItem(vol, uid);
+    if (!opt) throw Error(Errc::NoEntry, "no such item: " + uid);
+    Item item = *opt;
+    checkWrite(ctx, item);
+    Json meta = item.meta();
+    meta.remove("deleted");
+    meta.set("utime", static_cast<double>(nowSec()));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    indexItemText(vol, updated);
+    return true;
+}
+bool AccessService::itemPurge(const AuthContext& ctx, const std::string& vol,
+                              const std::string& uid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, item);
+    if (!item.isFolder() && !item.hash().empty())
+        storage_->remove(vol, item.hash());
+    fts_->remove(vol, uid);
+    items_->removeItem(vol, uid);
+    return true;
+}
+Json AccessService::itemTrash(const AuthContext& ctx, const std::string& vol) {
+    requireVolume(vol);
+    Json out = Json::makeArray();
+    for (const auto& item : items_->allItems(vol, true)) {
+        if (!item.deleted()) continue;
+        checkRead(ctx, item);
+        Json meta = item.meta();
+        meta.set("uid", item.uid());
+        out.push(meta);
+    }
+    return out;
+}
+Json AccessService::itemCopy(const AuthContext& ctx, const std::string& vol,
+                             const std::string& uid, const std::string& newName,
+                             const std::string& newParentUid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, item);
+    Json meta = item.meta();
+    std::string parent = newParentUid.empty() ? item.parent() : newParentUid;
+    if (item.isFolder()) {
+        return itemPutFolder(ctx, vol, parent, newName);
+    }
+    std::vector<uint8_t> data = storage_->readAll(vol, item.hash());
+    return itemPut(ctx, vol, parent, newName, data.data(),
+                   static_cast<int64_t>(data.size()), item.mime());
+}
+Json AccessService::itemDuplicates(const AuthContext& ctx,
+                                    const std::string& vol) {
+    requireVolume(vol);
+    std::map<std::string, std::vector<std::string>> byHash;
+    for (const auto& item : items_->allItems(vol, false)) {
+        if (item.isFolder() || item.hash().empty()) continue;
+        checkRead(ctx, item);
+        byHash[item.hash()].push_back(item.name());
+    }
+    Json out = Json::makeArray();
+    for (const auto& kv : byHash) {
+        if (kv.second.size() < 2) continue;
+        Json dup = Json::makeObject();
+        dup.set("hash", kv.first);
+        Json names = Json::makeArray();
+        for (const auto& n : kv.second) names.push(n);
+        dup.set("items", names);
+        out.push(dup);
+    }
+    return out;
+}
+Json AccessService::itemHistogram(const AuthContext& ctx, const std::string& vol,
+                                  const std::string& key, double rangeStart,
+                                  double rangeEnd, int64_t buckets) {
+    requireVolume(vol);
+    if (buckets <= 0) buckets = 10;
+    if (rangeEnd <= rangeStart) {
+        rangeStart = 0;
+        rangeEnd = 1;
+    }
+    double width = (rangeEnd - rangeStart) / static_cast<double>(buckets);
+    std::vector<int64_t> counts(static_cast<size_t>(buckets), 0);
+    std::map<std::string, int64_t> valueCounts;
+    for (const auto& item : items_->allItems(vol, false)) {
+        checkRead(ctx, item);
+        Json v = item.meta().getPath(key);
+        if (v.isNull()) continue;
+        if (v.isString()) {
+            ++valueCounts[v.asString()];
+            continue;
+        }
+        double x = v.asNumber();
+        if (x < rangeStart || x > rangeEnd) continue;
+        double pos = (x - rangeStart) / width;
+        size_t idx = static_cast<size_t>(pos);
+        if (idx >= counts.size()) idx = counts.size() - 1;
+        ++counts[idx];
+    }
+    Json out = Json::makeObject();
+    if (!valueCounts.empty()) {
+        Json values = Json::makeArray();
+        for (const auto& kv : valueCounts) {
+            Json e = Json::makeObject();
+            e.set("value", kv.first);
+            e.set("count", static_cast<double>(kv.second));
+            values.push(e);
+        }
+        out.set("values", values);
+    } else {
+        Json bars = Json::makeArray();
+        for (size_t i = 0; i < counts.size(); ++i) {
+            Json b = Json::makeObject();
+            b.set("from", rangeStart + width * static_cast<double>(i));
+            b.set("to", rangeStart + width * static_cast<double>(i + 1));
+            b.set("count", static_cast<double>(counts[i]));
+            bars.push(b);
+        }
+        out.set("buckets", bars);
+    }
+    return out;
+}
+Json AccessService::itemRename(const AuthContext& ctx, const std::string& vol,
+                               const std::string& uid,
+                               const std::string& newName) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, item);
+    if (newName.empty() || newName == "." || newName == "..")
+        throw Error(Errc::Invalid, "invalid name");
+    Json meta = item.meta();
+    meta.set("name", newName);
+    meta.set("utime", static_cast<double>(nowSec()));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    return meta;
+}
+Json AccessService::itemMove(const AuthContext& ctx, const std::string& vol,
+                             const std::string& uid,
+                             const std::string& newParentUid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, item);
+    if (newParentUid != "0") {
+        Item parent = loadItem(vol, newParentUid);
+        if (!parent.isFolder())
+            throw Error(Errc::Invalid, "target parent is not a folder");
+        checkWrite(ctx, parent);
+    }
+    Json meta = item.meta();
+    meta.set("parent", newParentUid);
+    meta.set("utime", static_cast<double>(nowSec()));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    return meta;
+}
+// ---- maintenance --------------------------------------------------------
+Json AccessService::fsck(const AuthContext& ctx, const std::string& vol,
+                         const std::vector<std::string>& passesIn) {
+    requireVolume(ctx.username.empty() ? vol : vol);
+    std::set<std::string> passes;
+    for (const auto& p : passesIn) passes.insert(p);
+    bool doData = passes.empty() || passes.count("data");
+    bool doMetadata = passes.empty() || passes.count("metadata");
+    bool doHash = passes.empty() || passes.count("hash");
+    Json report = Json::makeObject();
+    report.set("volume", vol);
+    int64_t errors = 0;
+    auto all = items_->allItems(vol, true);
+    for (const auto& item : all) {
+        if (item.isFolder()) continue;
+        if (doData) {
+            if (!item.hash().empty() &&
+                !storage_->exists(vol, item.hash())) {
+                Json e = Json::makeObject();
+                e.set("pass", "data");
+                e.set("uid", item.uid());
+                e.set("error", "content object missing");
+                if (report.contains("errors"))
+                    report.get("errors").push(e);
+                else {
+                    Json arr = Json::makeArray();
+                    arr.push(e);
+                    report.set("errors", arr);
+                }
+                ++errors;
+            }
+        }
+        if (doMetadata) {
+            if (item.name().empty()) {
+                ++errors;
+            }
+        }
+    }
+    report.set("error_count", static_cast<double>(errors));
+    report.set("item_count", static_cast<double>(all.size()));
+    return report;
+}
+Json AccessService::fsinfo(const AuthContext& ctx, const std::string& vol) {
+    requireVolume(vol);
+    Json out = volumeInfo(ctx, vol);
+    int64_t totalSize = 0;
+    int64_t folders = 0;
+    for (const auto& item : items_->allItems(vol, false)) {
+        totalSize += item.size();
+        if (item.isFolder()) ++folders;
+    }
+    out.set("total_size", static_cast<double>(totalSize));
+    out.set("folders", static_cast<double>(folders));
+    return out;
+}
+Json AccessService::statfs(const AuthContext& ctx, const std::string& vol) {
+    requireVolume(vol);
+    Json out = fsinfo(ctx, vol);
+    return out;
+}
+// ---- internal -----------------------------------------------------------
+void AccessService::indexItemText(const std::string& vol, const Item& item) {
+    if (item.isFolder() || item.deleted()) return;
+    if (!textMime(item.mime())) {
+        fts_->remove(vol, item.uid());
+        return;
+    }
+    std::vector<uint8_t> data = storage_->readAll(vol, item.hash());
+    std::string text(data.begin(), data.end());
+    fts_->index(vol, item.uid(), tokenize(text));
+}
+} // namespace metafs

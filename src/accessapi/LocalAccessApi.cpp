@@ -1,0 +1,222 @@
+#include "accessapi/LocalAccessApi.hpp"
+
+#include "adapters/localstorage/LocalStorage.hpp"
+#include "adapters/opensslcrypto/OpenSslCrypto.hpp"
+#include "adapters/sqlauth/SqlAuthenticator.hpp"
+#include "adapters/sqlitedb/SqliteDatabase.hpp"
+
+#include <cstdio>
+#include <cerrno>
+#include <fstream>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+namespace metafs {
+
+namespace {
+
+std::vector<uint8_t> readFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) throw Error(Errc::Io, "cannot open " + path);
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(f),
+                                std::istreambuf_iterator<char>());
+}
+
+} // namespace
+
+LocalAccessApi::LocalAccessApi(Options opts) {
+    storageRoot_ = opts.root.empty() ? "/var/lib/metafs" : opts.root;
+    std::string dbPath =
+        opts.dbPath.empty() ? storageRoot_ + "/metafs.db" : opts.dbPath;
+    authEnabled_ = opts.authEnabled;
+
+    ::umask(::umask(0077));
+    if (::mkdir(storageRoot_.c_str(), 0700) != 0 && errno != EEXIST)
+        throw Error(Errc::Io, "cannot create storage root " + storageRoot_);
+
+    auto sqlite = std::make_shared<db::SqliteDatabase>(dbPath);
+    items_ = sqlite;
+    fts_ = sqlite;
+    users_ = sqlite;
+    storage_ = std::make_shared<storage::LocalStorage>(storageRoot_);
+    crypto_ = std::make_shared<crypto::OpenSslCrypto>();
+
+    access_ = std::make_unique<AccessService>(items_, fts_, storage_);
+
+    auto authenticator =
+        std::make_shared<auth::SqlAuthenticator>(users_, crypto_);
+    auth_ = std::make_unique<AuthService>(authenticator, users_, crypto_);
+
+    // Local mode: the effective OS user is the user (security plan §2).
+    const char* user = ::getenv("USER");
+    ambientUsername_ = user ? user : "local";
+}
+
+AuthContext LocalAccessApi::ambientContext() const {
+    AuthContext ctx;
+    ctx.userId = ambientUserId_;
+    ctx.username = ambientUsername_;
+    ctx.isAdmin = true;  // local mode: the OS user has full access
+    return ctx;
+}
+
+// ---- volumes ----
+
+Json LocalAccessApi::volumesList() { return access_->volumesList(); }
+
+Json LocalAccessApi::volumeCreate(const std::string& name) {
+    return access_->volumeCreate(ambientContext(), name);
+}
+
+bool LocalAccessApi::volumeDrop(const std::string& name) {
+    return access_->volumeDrop(ambientContext(), name);
+}
+
+Json LocalAccessApi::volumeInfo(const std::string& name) {
+    return access_->volumeInfo(ambientContext(), name);
+}
+
+// ---- items ----
+
+Json LocalAccessApi::itemPut(const std::string& vol, const std::string& name,
+                             const std::string& parentUid,
+                             const std::string& srcPath) {
+    auto data = readFile(srcPath);
+    return access_->itemPut(ambientContext(), vol, parentUid, name,
+                            data.data(), static_cast<int64_t>(data.size()),
+                            "");
+}
+
+Json LocalAccessApi::itemPutData(const std::string& vol,
+                                 const std::string& name,
+                                 const std::string& parentUid, const char* data,
+                                 size_t len) {
+    return access_->itemPut(ambientContext(), vol, parentUid, name,
+                            reinterpret_cast<const uint8_t*>(data),
+                            static_cast<int64_t>(len), "");
+}
+
+bool LocalAccessApi::itemGet(const std::string& vol, const std::string& uid,
+                             const std::string& dstPath) {
+    return access_->itemGet(ambientContext(), vol, uid, dstPath);
+}
+
+Json LocalAccessApi::itemMeta(const std::string& vol, const std::string& uid) {
+    return access_->itemMeta(ambientContext(), vol, uid);
+}
+
+Json LocalAccessApi::itemMetaSet(const std::string& vol,
+                                 const std::string& uid, const Json& patch,
+                                 const std::vector<std::string>& removeKeys) {
+    return access_->itemMetaSet(ambientContext(), vol, uid, patch, removeKeys);
+}
+
+Json LocalAccessApi::itemList(const std::string& vol,
+                              const std::string& parentUid) {
+    return access_->itemList(ambientContext(), vol, parentUid);
+}
+
+Json LocalAccessApi::itemFind(const std::string& vol, const Json& query,
+                              const std::string& sortKey, bool descending,
+                              int64_t skip, int64_t limit) {
+    return access_->itemFind(ambientContext(), vol, query, sortKey, descending,
+                             skip, limit);
+}
+
+Json LocalAccessApi::itemFullTextSearch(const std::string& vol,
+                                        const std::string& term) {
+    return access_->itemFullTextSearch(ambientContext(), vol, term);
+}
+
+bool LocalAccessApi::itemRm(const std::string& vol, const std::string& uid) {
+    return access_->itemRm(ambientContext(), vol, uid);
+}
+
+bool LocalAccessApi::itemUndelete(const std::string& vol,
+                                  const std::string& uid) {
+    return access_->itemUndelete(ambientContext(), vol, uid);
+}
+
+bool LocalAccessApi::itemPurge(const std::string& vol, const std::string& uid) {
+    return access_->itemPurge(ambientContext(), vol, uid);
+}
+
+Json LocalAccessApi::itemTrash(const std::string& vol) {
+    return access_->itemTrash(ambientContext(), vol);
+}
+
+Json LocalAccessApi::itemCopy(const std::string& vol, const std::string& uid,
+                              const std::string& newName,
+                              const std::string& newParentUid) {
+    return access_->itemCopy(ambientContext(), vol, uid, newName,
+                             newParentUid);
+}
+
+Json LocalAccessApi::itemDuplicates(const std::string& vol) {
+    return access_->itemDuplicates(ambientContext(), vol);
+}
+
+Json LocalAccessApi::itemHistogram(const std::string& vol,
+                                    const std::string& key, double rangeStart,
+                                    double rangeEnd, int64_t buckets) {
+    return access_->itemHistogram(ambientContext(), vol, key, rangeStart,
+                                   rangeEnd, buckets);
+}
+
+Json LocalAccessApi::itemRename(const std::string& vol, const std::string& uid,
+                                const std::string& newName) {
+    return access_->itemRename(ambientContext(), vol, uid, newName);
+}
+
+Json LocalAccessApi::itemMove(const std::string& vol, const std::string& uid,
+                              const std::string& newParentUid) {
+    return access_->itemMove(ambientContext(), vol, uid, newParentUid);
+}
+
+Json LocalAccessApi::itemMkdir(const std::string& vol, const std::string& name,
+                               const std::string& parentUid) {
+    return access_->itemPutFolder(ambientContext(), vol, parentUid, name);
+}
+
+// ---- maintenance ----
+
+Json LocalAccessApi::fsck(const std::string& vol,
+                           const std::vector<std::string>& passes) {
+    return access_->fsck(ambientContext(), vol, passes);
+}
+
+Json LocalAccessApi::fsinfo(const std::string& vol) {
+    return access_->fsinfo(ambientContext(), vol);
+}
+
+// ---- auth ----
+
+Json LocalAccessApi::authRegister(const std::string& username,
+                                  const std::string& secret, bool admin) {
+    if (!authEnabled_)
+        throw Error(Errc::Invalid,
+                    "auth not enabled in local mode (the OS user is the user)");
+    return auth_->registerUser(username, secret, admin);
+}
+
+Json LocalAccessApi::authLogin(const std::string& username,
+                               const std::string& secret) {
+    if (!authEnabled_)
+        throw Error(Errc::Invalid,
+                    "auth not enabled in local mode (the OS user is the user)");
+    return auth_->login(username, secret);
+}
+
+bool LocalAccessApi::authLogout(const std::string& token) {
+    if (!authEnabled_) return false;
+    return auth_->logout(token);
+}
+
+Json LocalAccessApi::authVerify(const std::string& token) {
+    if (!authEnabled_)
+        throw Error(Errc::AuthRequired, "auth not enabled in local mode");
+    return auth_->verify(token);
+}
+
+} // namespace metafs

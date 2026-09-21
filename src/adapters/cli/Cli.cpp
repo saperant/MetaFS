@@ -1,0 +1,620 @@
+#include "adapters/cli/Cli.hpp"
+
+#include "adapters/cli/SmartValues.hpp"
+#include "core/entities/Errors.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+namespace metafs {
+
+namespace {
+
+std::vector<std::string> argsToVector(int argc, char** argv, int start) {
+    std::vector<std::string> out;
+    for (int i = start; i < argc; ++i) out.push_back(argv[i]);
+    return out;
+}
+
+bool hasFlag(std::vector<std::string>& args, const std::string& flag) {
+    for (auto it = args.begin(); it != args.end(); ++it) {
+        if (*it == flag) {
+            args.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string optValue(std::vector<std::string>& args, const std::string& name,
+                     const std::string& dflt = "") {
+    std::string prefix = name + "=";
+    for (auto it = args.begin(); it != args.end(); ++it) {
+        if (*it == name && std::next(it) != args.end()) {
+            std::string v = *std::next(it);
+            args.erase(it, std::next(it, 2));
+            return v;
+        }
+        if (it->rfind(prefix, 0) == 0) {
+            std::string v = it->substr(prefix.size());
+            args.erase(it);
+            return v;
+        }
+    }
+    return dflt;
+}
+
+std::string formatSize(int64_t bytes) {
+    char buf[64];
+    if (bytes < 1024)
+        std::snprintf(buf, sizeof(buf), "%lld bytes",
+                      static_cast<long long>(bytes));
+    else if (bytes < 1024 * 1024)
+        std::snprintf(buf, sizeof(buf), "%.2f KB",
+                      static_cast<double>(bytes) / 1024);
+    else if (bytes < 1024LL * 1024 * 1024)
+        std::snprintf(buf, sizeof(buf), "%.2f MB",
+                      static_cast<double>(bytes) / (1024 * 1024));
+    else
+        std::snprintf(buf, sizeof(buf), "%.2f GB",
+                      static_cast<double>(bytes) / (1024 * 1024 * 1024));
+    return buf;
+}
+
+// "NAME=John Doe" style meta patches from --key=value arguments
+Json metaPatchFromArgs(const std::vector<std::string>& metaArgs) {
+    Json patch = Json::makeObject();
+    for (const auto& arg : metaArgs) {
+        if (arg.rfind("--", 0) != 0) continue;
+        std::string kv = arg.substr(2);
+        auto eq = kv.find('=');
+        std::string key = eq == std::string::npos ? kv : kv.substr(0, eq);
+        if (eq == std::string::npos) continue;
+        std::string value = kv.substr(eq + 1);
+        patch.setPath(key, parseSmartValue(value));
+    }
+    return patch;
+}
+
+} // namespace
+
+void Cli::usage() {
+    std::cout
+        << "mfs - MetaFS command line tool\n\n"
+           "usage: mfs [--volume vol] [--remote host:port] [--token tok] "
+           "<command> [args]\n\n"
+           "commands:\n"
+           "  volume create|list|drop|info <name>   manage volumes (metafs)\n"
+           "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
+           "  find <term|key:term> [-l|-j]           search (mfind)\n"
+           "  meta --key=val ... <uid>              set metadata (mmeta)\n"
+           "  meta --key ... <uid>                  show key\n"
+           "  meta --key= ... <uid>                 remove key\n"
+           "  tag +tag|-tag|=t1,t2 <uid>            manage tags (mtag)\n"
+           "  put <src-path> [name]                import a file into the "
+           "volume\n"
+           "  get <uid> <dst-path>                  export content\n"
+           "  rm <uid>                              move to trash (mrm)\n"
+           "  trash                                 list trash (mrm -t)\n"
+           "  undelete <uid>                        restore (murm)\n"
+           "  purge <uid>                           purge entirely\n"
+           "  cp <uid> <new-name> [new-parent]      copy item (mcp)\n"
+           "  dup                                   list duplicates (mdup)\n"
+           "  mkdir <name> [parent-uid]             create folder\n"
+           "  fsck [data|metadata|hash]             check volume (mfsck)\n"
+           "  fsinfo                                volume info (mfsinfo)\n"
+           "  hist <key> [range] [buckets]          histogram (mfind -H)\n"
+           "  login <username>                     authenticate (network)\n"
+           "  users                                 list users\n";
+}
+
+int Cli::run(int argc, char** argv) {
+    std::vector<std::string> args = argsToVector(argc, argv, 1);
+    volume_ = optValue(args, "--volume");
+    std::string remote = optValue(args, "--remote");
+    token_ = optValue(args, "--token");
+    (void)remote;
+    if (args.empty()) {
+        usage();
+        return 1;
+    }
+    std::string cmd = args.front();
+    args.erase(args.begin());
+    try {
+        if (cmd == "volume") {
+            std::vector<std::vector<char>> storage;
+            std::vector<char*> cargs;
+            for (auto& a : args) {
+                storage.push_back({});
+                storage.back().assign(a.begin(), a.end());
+                storage.back().push_back('\0');
+                cargs.push_back(storage.back().data());
+            }
+            return cmdVolume(static_cast<int>(cargs.size()), cargs.data());
+        }
+        std::vector<std::vector<char>> storage;
+        std::vector<char*> cargs;
+        for (auto& a : args) {
+            storage.push_back({});
+            storage.back().assign(a.begin(), a.end());
+            storage.back().push_back('\0');
+            cargs.push_back(storage.back().data());
+        }
+        if (cmd == "ls") return cmdLs(static_cast<int>(cargs.size()),
+                                      cargs.data());
+        if (cmd == "find") return cmdFind(static_cast<int>(cargs.size()),
+                                          cargs.data());
+        if (cmd == "meta") return cmdMeta(static_cast<int>(cargs.size()),
+                                         cargs.data());
+        if (cmd == "tag") return cmdTag(static_cast<int>(cargs.size()),
+                                        cargs.data());
+        if (cmd == "put") return cmdPut(static_cast<int>(cargs.size()),
+                                        cargs.data());
+        if (cmd == "get") return cmdGet(static_cast<int>(cargs.size()),
+                                        cargs.data());
+        if (cmd == "rm") return cmdRm(static_cast<int>(cargs.size()),
+                                     cargs.data());
+        if (cmd == "trash") return cmdTrash(static_cast<int>(cargs.size()),
+                                            cargs.data());
+        if (cmd == "undelete")
+            return cmdUndelete(static_cast<int>(cargs.size()), cargs.data());
+        if (cmd == "purge") return cmdPurge(static_cast<int>(cargs.size()),
+                                           cargs.data());
+        if (cmd == "cp") return cmdCp(static_cast<int>(cargs.size()),
+                                      cargs.data());
+        if (cmd == "dup") return cmdDup(static_cast<int>(cargs.size()),
+                                        cargs.data());
+        if (cmd == "mkdir") return cmdMkdir(static_cast<int>(cargs.size()),
+                                            cargs.data());
+        if (cmd == "fsck") return cmdFsck(static_cast<int>(cargs.size()),
+                                          cargs.data());
+        if (cmd == "fsinfo") return cmdFsinfo(static_cast<int>(cargs.size()),
+                                              cargs.data());
+        if (cmd == "hist") return cmdHist(static_cast<int>(cargs.size()),
+                                         cargs.data());
+        if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
+                                           cargs.data());
+        if (cmd == "users") return cmdUsers(static_cast<int>(cargs.size()),
+                                            cargs.data());
+    } catch (const Error& e) {
+        std::cerr << "mfs: " << e.what() << "\n";
+        return 1;
+    } catch (const std::exception& e) {
+        std::cerr << "mfs: " << e.what() << "\n";
+        return 1;
+    }
+    usage();
+    return 1;
+}
+
+int Cli::cmdVolume(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        Json vols = api_->volumesList();
+        for (const auto& v : vols.array())
+            std::cout << "<" << v.get("name").asString() << "> uid="
+                      << v.get("uid").asString() << "\n";
+        return 0;
+    }
+    std::string sub = args[0];
+    args.erase(args.begin());
+    if (sub == "list") {
+        Json vols = api_->volumesList();
+        for (const auto& v : vols.array())
+            std::cout << "<" << v.get("name").asString() << "> uid="
+                      << v.get("uid").asString() << "\n";
+        return 0;
+    }
+    if (sub == "create") {
+        if (args.empty()) {
+            std::cerr << "volume create <name>\n";
+            return 1;
+        }
+        Json v = api_->volumeCreate(args[0]);
+        std::cout << "volume <" << v.get("name").asString()
+                  << "> created, uid=" << v.get("uid").asString() << "\n";
+        return 0;
+    }
+    if (sub == "drop") {
+        if (args.empty()) {
+            std::cerr << "volume drop <name>\n";
+            return 1;
+        }
+        api_->volumeDrop(args[0]);
+        std::cout << "volume <" << args[0] << "> dropped\n";
+        return 0;
+    }
+    if (sub == "info") {
+        if (args.empty()) {
+            std::cerr << "volume info <name>\n";
+            return 1;
+        }
+        Json info = api_->volumeInfo(args[0]);
+        std::cout << info.dumpPretty();
+        return 0;
+    }
+    usage();
+    return 1;
+}
+
+void Cli::printItem(const Json& meta, bool longListing, bool json,
+                    const std::string& format) {
+    if (json) {
+        std::cout << meta.dumpPretty();
+        return;
+    }
+    if (!format.empty()) {
+        std::string out = format;
+        size_t pos;
+        while ((pos = out.find("${")) != std::string::npos) {
+            size_t end = out.find('}', pos);
+            if (end == std::string::npos) break;
+            std::string key = out.substr(pos + 2, end - pos - 2);
+            Json v = meta.getPath(key);
+            std::string replacement =
+                v.isString() ? v.asString()
+                             : (v.isNumber() ? Json::numberToString(v.asNumber())
+                                             : std::string(""));
+            out.replace(pos, end - pos + 1, replacement);
+        }
+        std::cout << out << "\n";
+        return;
+    }
+    if (longListing) {
+        std::cout << meta.get("name").asString("") << "\n";
+        for (const auto& kv : meta.object()) {
+            if (kv.first == "uid") continue;
+            std::cout << "  " << kv.first << ": ";
+            if (kv.second.isString()) {
+                std::cout << kv.second.asString();
+            } else if (kv.second.isNumber()) {
+                if (kv.first.find("time") != std::string::npos)
+                    std::cout << formatEpoch(kv.second.asNumber());
+                else
+                    std::cout << Json::numberToString(kv.second.asNumber());
+            } else {
+                std::cout << kv.second.dump();
+            }
+            std::cout << "\n";
+        }
+        return;
+    }
+    std::cout << meta.get("name").asString("") << "\n";
+}
+
+void Cli::printItems(const Json& items, bool longListing, bool json,
+                     const std::string& format) {
+    for (const auto& item : items.array())
+        printItem(item, longListing, json, format);
+}
+
+int Cli::cmdLs(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    bool longListing = hasFlag(args, "-l");
+    bool json = hasFlag(args, "-j");
+    std::string format = optValue(args, "-o");
+    std::string parent = args.empty() ? "0" : args[0];
+    Json items = api_->itemList(volume_, parent);
+    printItems(items, longListing, json, format);
+    return 0;
+}
+
+int Cli::cmdFind(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    bool longListing = hasFlag(args, "-l");
+    bool json = hasFlag(args, "-j");
+    std::string format = optValue(args, "-o");
+    if (args.empty()) {
+        std::cerr << "find <term>\n";
+        return 1;
+    }
+    std::string term = args[0];
+    // fts special term
+    Json termQuery = termToQuery(term);
+    if (termQuery.contains("fts")) {
+        Json hits = api_->itemFullTextSearch(volume_,
+                                             termQuery.get("fts").asString());
+        printItems(hits, longListing, json, format);
+        return 0;
+    }
+    Json hits = api_->itemFind(volume_, termQuery, "", false, 0, -1);
+    if (hits.size() == 0) {
+        // fall back to full text search like upstream mfind does by default
+        Json ftsHits = api_->itemFullTextSearch(volume_, term);
+        printItems(ftsHits, longListing, json, format);
+        return 0;
+    }
+    printItems(hits, longListing, json, format);
+    return 0;
+}
+
+int Cli::cmdMeta(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    bool longListing = hasFlag(args, "-l");
+    bool json = hasFlag(args, "-j");
+    std::string uid;
+    std::vector<std::string> metaArgs;
+    for (const auto& a : args) {
+        if (a.rfind("--", 0) == 0)
+            metaArgs.push_back(a);
+        else
+            uid = a;
+    }
+    if (uid.empty()) {
+        std::cerr << "meta [--key=val ...] <uid>\n";
+        return 1;
+    }
+    Json patch = metaPatchFromArgs(metaArgs);
+    std::vector<std::string> removeKeys;
+    for (const auto& a : metaArgs) {
+        std::string kv = a.substr(2);
+        auto eq = kv.find('=');
+        if (eq != std::string::npos && eq + 1 == kv.size())
+            removeKeys.push_back(kv.substr(0, eq));
+    }
+    bool hasPatch = patch.size() > 0 || !removeKeys.empty();
+    if (hasPatch) {
+        Json meta = api_->itemMetaSet(volume_, uid, patch, removeKeys);
+        printItem(meta, longListing || !removeKeys.empty(), json, "");
+        return 0;
+    }
+    // display mode: --key shows a single key
+    std::string showKey;
+    for (const auto& a : metaArgs) {
+        std::string kv = a.substr(2);
+        if (kv.find('=') == std::string::npos) showKey = kv;
+    }
+    Json meta = api_->itemMeta(volume_, uid);
+    if (!showKey.empty()) {
+        Json v = meta.getPath(showKey);
+        std::cout << (v.isString() ? v.asString() : v.dump()) << "\n";
+        return 0;
+    }
+    printItem(meta, longListing, json, "");
+    return 0;
+}
+
+int Cli::cmdTag(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "tag +tag|-tag|=t1,t2 <uid>\n";
+        return 1;
+    }
+    std::string op = args[0];
+    std::string uid = args.size() > 1 ? args[1] : "";
+    if (uid.empty()) {
+        std::cerr << "tag <op> <uid>\n";
+        return 1;
+    }
+    Json meta = api_->itemMeta(volume_, uid);
+    Json tags = meta.get("tags");
+    std::vector<std::string> current;
+    if (tags.isArray())
+        for (const auto& t : tags.array()) current.push_back(t.asString());
+    if (!op.empty() && (op[0] == '+' || op[0] == '-' || op[0] == '=')) {
+        std::string list = op.substr(1);
+        std::vector<std::string> items;
+        std::string cur;
+        std::stringstream ss(list);
+        while (std::getline(ss, cur, ',')) items.push_back(cur);
+        if (op[0] == '+') {
+            for (const auto& t : items)
+                if (std::find(current.begin(), current.end(), t) ==
+                    current.end())
+                    current.push_back(t);
+        } else if (op[0] == '-') {
+            for (const auto& t : items)
+                current.erase(std::remove(current.begin(), current.end(), t),
+                              current.end());
+        } else {
+            current = items;
+        }
+        Json patch = Json::makeObject();
+        Json arr = Json::makeArray();
+        for (const auto& t : current) arr.push(t);
+        if (arr.size() > 0) patch.set("tags", arr);
+        Json updated = api_->itemMetaSet(volume_, uid, patch, {});
+        std::cout << "tags:";
+        Json newTags = updated.get("tags");
+        if (newTags.isArray())
+            for (const auto& t : newTags.array())
+                std::cout << " " << t.asString();
+        std::cout << "\n";
+        return 0;
+    }
+    std::cout << "tags:";
+    if (tags.isArray())
+        for (const auto& t : tags.array()) std::cout << " " << t.asString();
+    std::cout << "\n";
+    return 0;
+}
+
+int Cli::cmdPut(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "put <src-path> [name] [parent-uid]\n";
+        return 1;
+    }
+    std::string src = args[0];
+    std::string name =
+        args.size() > 1 ? args[1] : src.substr(src.rfind('/') + 1);
+    std::string parent = args.size() > 2 ? args[2] : "0";
+    Json meta = api_->itemPut(volume_, name, parent, src);
+    std::cout << "stored " << name << " uid=" << meta.get("uid").asString()
+              << " (" << formatSize(meta.get("size").asInt(0)) << ")\n";
+    return 0;
+}
+
+int Cli::cmdGet(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.size() < 2) {
+        std::cerr << "get <uid> <dst-path>\n";
+        return 1;
+    }
+    api_->itemGet(volume_, args[0], args[1]);
+    std::cout << "fetched " << args[0] << " -> " << args[1] << "\n";
+    return 0;
+}
+
+int Cli::cmdRm(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "rm <uid>\n";
+        return 1;
+    }
+    api_->itemRm(volume_, args[0]);
+    std::cout << "moved to trash: " << args[0] << "\n";
+    return 0;
+}
+
+int Cli::cmdTrash(int argc, char** argv) {
+    (void)argc;
+    (void)argv;
+    Json trash = api_->itemTrash(volume_);
+    printItems(trash, false, false, "");
+    std::cout << "total " << trash.size() << " items in trash\n";
+    return 0;
+}
+
+int Cli::cmdUndelete(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "undelete <uid>\n";
+        return 1;
+    }
+    api_->itemUndelete(volume_, args[0]);
+    std::cout << "restored: " << args[0] << "\n";
+    return 0;
+}
+
+int Cli::cmdPurge(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "purge <uid>\n";
+        return 1;
+    }
+    api_->itemPurge(volume_, args[0]);
+    std::cout << "purged: " << args[0] << "\n";
+    return 0;
+}
+
+int Cli::cmdCp(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.size() < 2) {
+        std::cerr << "cp <uid> <new-name> [new-parent]\n";
+        return 1;
+    }
+    std::string parent = args.size() > 2 ? args[2] : "";
+    Json meta = api_->itemCopy(volume_, args[0], args[1], parent);
+    std::cout << "copied to " << meta.get("name").asString()
+              << " uid=" << meta.get("uid").asString() << "\n";
+    return 0;
+}
+
+int Cli::cmdDup(int argc, char** argv) {
+    (void)argc;
+    (void)argv;
+    Json dups = api_->itemDuplicates(volume_);
+    for (const auto& d : dups.array()) {
+        Json names = d.get("items");
+        bool first = true;
+        if (names.isArray())
+            for (const auto& n : names.array()) {
+                if (!first) std::cout << "   == ";
+                std::cout << n.asString() << "\n";
+                first = false;
+            }
+    }
+    return 0;
+}
+
+int Cli::cmdMkdir(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "mkdir <name> [parent-uid]\n";
+        return 1;
+    }
+    std::string parent = args.size() > 1 ? args[1] : "0";
+    Json meta = api_->itemMkdir(volume_, args[0], parent);
+    std::cout << "folder created, uid=" << meta.get("uid").asString() << "\n";
+    return 0;
+}
+
+int Cli::cmdFsck(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    Json report = api_->fsck(volume_, args);
+    std::cout << report.dumpPretty();
+    return report.get("error_count").asInt(0) == 0 ? 0 : 1;
+}
+
+int Cli::cmdFsinfo(int argc, char** argv) {
+    (void)argc;
+    (void)argv;
+    Json info = api_->fsinfo(volume_);
+    std::cout << info.dumpPretty();
+    return 0;
+}
+
+int Cli::cmdHist(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "hist <key> [rangeStart..rangeEnd] [buckets]\n";
+        return 1;
+    }
+    std::string key = args[0];
+    double start = 0, end = 0;
+    int64_t buckets = 10;
+    if (args.size() > 1) {
+        auto pos = args[1].find("..");
+        if (pos != std::string::npos) {
+            Json a = parseSmartValue(args[1].substr(0, pos));
+            Json b = parseSmartValue(args[1].substr(pos + 2));
+            start = a.asNumber(0);
+            end = b.asNumber(0);
+        }
+    }
+    if (args.size() > 2) buckets = std::stoll(args[2]);
+    Json h = api_->itemHistogram(volume_, key, start, end, buckets);
+    std::cout << h.dumpPretty();
+    return 0;
+}
+
+int Cli::cmdLogin(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "login <username>\n";
+        return 1;
+    }
+    std::string username = args[0];
+    std::string secret;
+    const char* env = ::getenv("METAFS_PASSWORD");
+    if (env) {
+        secret = env;
+    } else {
+        std::cout << "password: ";
+        std::flush(std::cout);
+        std::getline(std::cin, secret);
+    }
+    Json result = api_->authLogin(username, secret);
+    std::cout << "token: " << result.get("token").asString() << "\n";
+    return 0;
+}
+
+int Cli::cmdUsers(int argc, char** argv) {
+    (void)argc;
+    (void)argv;
+    Json vols = api_->volumesList();
+    (void)vols;
+    std::cerr << "user listing requires network mode (mfs --remote ...)\n";
+    return 1;
+}
+
+} // namespace metafs

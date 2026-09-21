@@ -1,0 +1,70 @@
+#pragma once
+
+#include "core/ports/db/FtsRepository.hpp"
+#include "core/ports/db/ItemRepository.hpp"
+#include "core/ports/db/UserRepository.hpp"
+
+#include <sqlite3.h>
+
+#include <mutex>
+#include <string>
+
+namespace metafs::db {
+
+// SQLite adapter for the Database API ports (default backend, used for
+// testing per docs/plans/milestones.md). One file per volume root.
+class SqliteDatabase : public ItemRepository,
+                       public FtsRepository,
+                       public UserRepository {
+public:
+    explicit SqliteDatabase(const std::string& path);
+    ~SqliteDatabase() override;
+
+    SqliteDatabase(const SqliteDatabase&) = delete;
+    SqliteDatabase& operator=(const SqliteDatabase&) = delete;
+
+    // ---- ItemRepository ----
+    bool volumeExists(const std::string& vol) override;
+    std::vector<std::string> volumes() override;
+    void createVolume(const std::string& vol, const std::string& uid,
+                      int64_t ctime, int64_t ownerId) override;
+    bool dropVolume(const std::string& vol) override;
+    std::string volumeUid(const std::string& vol) override;
+    int64_t volumeCtime(const std::string& vol) override;
+    int64_t volumeOwner(const std::string& vol) override;
+
+    void upsertItem(const std::string& vol, const Item& item) override;
+    std::optional<Item> getItem(const std::string& vol,
+                                const std::string& uid) override;
+    void removeItem(const std::string& vol, const std::string& uid) override;
+    std::vector<Item> allItems(const std::string& vol,
+                              bool includeDeleted) override;
+    int64_t countItems(const std::string& vol) override;
+
+    // ---- FtsRepository ----
+    void index(const std::string& vol, const std::string& uid,
+               const std::vector<std::string>& words) override;
+    void remove(const std::string& vol, const std::string& uid) override;
+    std::vector<std::string> find(const std::string& vol,
+                                  const std::string& word) override;
+    int64_t wordCount(const std::string& vol) override;
+
+    // ---- UserRepository ----
+    std::optional<User> findByName(const std::string& username) override;
+    std::optional<User> findById(int64_t id) override;
+    void createUser(const User& user) override;
+    std::vector<User> allUsers() override;
+    int64_t countUsers() override;
+    void saveSession(const Session& session) override;
+    std::optional<Session> findSession(const std::string& token) override;
+    void deleteSession(const std::string& token) override;
+    void pruneSessions(double now) override;
+
+private:
+    void exec(const char* sql);
+
+    sqlite3* db_ = nullptr;
+    std::mutex mu_;
+};
+
+} // namespace metafs::db

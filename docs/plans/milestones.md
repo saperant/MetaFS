@@ -1,0 +1,109 @@
+# MetaFS C++ Implementation — Milestone Plan
+
+Implementation of the MetaFS specification (see `docs/spec/`) in C++/C for
+Linux, following Clean Architecture.
+
+## Milestone 0 — Documentation & Scaffolding (done)
+
+* Extract documentation from metafs.org into `docs/spec/` (CC BY-SA 3.0,
+  attribution preserved).
+* CMake project scaffolding: root `CMakeLists.txt`, `cmake/` helpers, targets
+  for core library, adapters, CLI, FUSE, network server/client, web server,
+  unit tests.
+
+## Milestone 1 — Metadata in SQLite, data on filesystem, unit-tested APIs
+
+* **Database API (port)**: `metafs::db::ItemRepository`, `UserRepository`,
+  `SessionRepository` — pure interfaces in `src/core/ports/`. No vendor code
+  in the core.
+  * Adapters: **SQLite** (default, testing), **PostgreSQL**, **MariaDB**
+    (compile-time optional; schema-compatible).
+* **Storage API (port)**: `metafs::storage::Storage` — pure interface.
+  * Adapters: **LocalFilesystemStorage** (content-addressed files under the
+    volume dir, sharded by hash prefix), **S3Storage** (minimal S3 REST client,
+    path-style, optional).
+* **Access API (use-case layer)**: `AccessService` — the single API all
+  consumers (C++ library, CLI, FUSE, network, web) use: volume create/mount
+  metadata, item CRUD, metadata get/set, tags, queries (MQL subset), FTS,
+  trash, fsck, histogram.
+* Metadata as JSON (own minimal JSON value type), system keys `uid, otime,
+  ctime, mtime, atime, utime, size, hash, mime, name, parent, type, tags,
+  mode` per the Handbook fundamentals.
+* Query language: subset of MongoDB Query Language (`$eq, $gt, $gte, $lt,
+  $lte, $ne, $exists, $regex, $and, $or, $not, $nor`) implemented in the
+  use-case layer (works on any Database adapter) — per the Programming Guide.
+* Full-text search index (inverted word index) in the Database port
+  (`findFullText`), kept in sync on item create/update/delete.
+* Security basics: SHA-256 content hashing, PBKDF2-HMAC-SHA256 password
+  storage (from the crypto port), constant-time comparisons.
+* **Unit tests** for JSON, crypto, SQLite repository, storage adapters,
+  query engine, AccessService, AuthService (milestone-tested via CTest).
+
+## Milestone 2 — CLI tool
+
+* `mfs` executable with subcommands mirroring the upstream tool suite:
+  * `volume create/list/drop` (metafs)
+  * `ls [-l|-j|-o fmt]`
+  * `find <term|key:term|key>/regex/i>` with smart values (`10MB`, `~2014`,
+    `5..10M`, `2hr ago`, `30%`)
+  * `meta --key=val|--key=|key`
+  * `tag +tag/-tag/=tags`
+  * `get/put/rm/undelete/purge/cp/dup`
+  * `fsck [data|metadata|hash]`
+  * `fsinfo`
+  * `hist key:` (histogram, `mfind -H`)
+* Works directly against the Access API (library mode).
+
+## Milestone 3 — FUSE filesystem
+
+* `metafs-fuse <volume> <mountpoint>` daemon using FUSE3 (optional build,
+  `METAFS_BUILD_FUSE`).
+* Implements getattr, readdir, mkdir, unlink, rename, open/read/write (via
+  Storage port), mknod/create, truncate, utimens, statfs; maps paths to
+  `parent`/`name` metadata; updates `size/hash/mime/utime/mtime/atime`.
+* All operations go through the Access API — no direct DB/storage calls.
+
+## Milestone 4 — Network Access API (server/client)
+
+* `metafs-server`: TCP server speaking a length-prefixed JSON RPC protocol
+  (message type + JSON payload) exposing the Access API.
+* Authentication: SQL-backed user database via the Auth port (see security
+  plan), salted PBKDF2 password verification, per-session random tokens.
+* Authorization: per-volume and per-item access control (owner/group/world
+  via `mode` + `owner` metadata).
+* Optional TLS (if built with OpenSSL).
+
+## Milestone 5 — Network in CLI and FUSE
+
+* CLI `--remote host:port --volume v` (plus `--username`) routes every
+  subcommand through the network client (same Access API surface).
+* FUSE builds with the same remote client: mount a remote volume locally.
+* Credentials via prompt or `METAFS_PASSWORD` env / `~/.metafs/credentials`.
+
+## Milestone 6 — Web server
+
+* `metafs-web`: HTTP/1.1 server (optional build, `METAFS_BUILD_WEB`) using the
+  network Access API client.
+* Endpoints modeled on the upstream REST API: `GET /` (volumes), `GET
+  /{volume}/` (datasets), `GET /{volume}/items?{find/sort/limit/skip/count}`,
+  `GET /{volume}/files/{uid}` (content), plus auth endpoints.
+* **Authentication: JWT** (HS256) issued via `POST /auth/login`, with claims
+  `sub` (user), `exp`, `iat`; the web server validates JWTs and performs
+  Access-API login on the backend; refresh tokens via the Auth port.
+* Binds loopback by default; binding other addresses requires explicit
+  configuration (see security plan).
+
+## Testing strategy per milestone
+
+* Every milestone: unit tests (`tests/`, CTest).
+* FUSE: manual/integration script (mount in a temp dir, copy files, list,
+  read).
+* Network: in-process server + client test, loopback only.
+* Web: HTTP-level tests against a loopback-bound server with JWT auth.
+
+## Out of scope (documented, not implemented yet)
+
+* Handler/trigger plugin system, semantic feeds, marc archive format,
+  Elasticsearch/MongoDB backends, thumbnails, Geonames lookup. The ports
+  (Database, Storage, Access, Auth) are designed so these can be added
+  without core changes.

@@ -1,0 +1,106 @@
+#pragma once
+
+#include "core/entities/Errors.hpp"
+#include "core/entities/Item.hpp"
+#include "core/entities/Json.hpp"
+#include "core/entities/Query.hpp"
+#include "core/ports/db/FtsRepository.hpp"
+#include "core/ports/db/ItemRepository.hpp"
+#include "core/ports/storage/Storage.hpp"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace metafs {
+
+// Context of the user performing an operation (multi-user support):
+// - local mode: ambient context from the effective OS user
+// - network mode: resolved from the session token by the server
+struct AuthContext {
+    int64_t userId = 0;
+    std::string username;
+    bool isAdmin = false;
+};
+
+// The Access API use case (see docs/plans/architecture.md): all consumers
+// (C++ library, CLI, FUSE, network, web) operate on volumes/items through
+// this service. Enforces authorization (security plan §2).
+class AccessService {
+public:
+    AccessService(std::shared_ptr<db::ItemRepository> items,
+                  std::shared_ptr<db::FtsRepository> fts,
+                  std::shared_ptr<storage::Storage> storage);
+
+    // ---- volumes ----
+    Json volumesList();
+    Json volumeCreate(const AuthContext& ctx, const std::string& name);
+    bool volumeDrop(const AuthContext& ctx, const std::string& name);
+    Json volumeInfo(const AuthContext& ctx, const std::string& name);
+    void requireVolume(const std::string& name);
+
+    // ---- items ----
+    Json itemPut(const AuthContext& ctx, const std::string& vol,
+                 const std::string& parentUid, const std::string& name,
+                 const uint8_t* data, int64_t size, const std::string& mime);
+    Json itemPutFolder(const AuthContext& ctx, const std::string& vol,
+                       const std::string& parentUid, const std::string& name);
+    bool itemGet(const AuthContext& ctx, const std::string& vol,
+                 const std::string& uid, const std::string& dstPath);
+    Json itemMeta(const AuthContext& ctx, const std::string& vol,
+                  const std::string& uid);
+    Json itemMetaSet(const AuthContext& ctx, const std::string& vol,
+                     const std::string& uid, const Json& patch,
+                     const std::vector<std::string>& removeKeys);
+    Json itemList(const AuthContext& ctx, const std::string& vol,
+                  const std::string& parentUid);
+    Json itemFind(const AuthContext& ctx, const std::string& vol,
+                 const Json& query, const std::string& sortKey, bool descending,
+                 int64_t skip, int64_t limit);
+    Json itemFullTextSearch(const AuthContext& ctx, const std::string& vol,
+                            const std::string& term);
+    bool itemRm(const AuthContext& ctx, const std::string& vol,
+                const std::string& uid);
+    bool itemUndelete(const AuthContext& ctx, const std::string& vol,
+                      const std::string& uid);
+    bool itemPurge(const AuthContext& ctx, const std::string& vol,
+                   const std::string& uid);
+    Json itemTrash(const AuthContext& ctx, const std::string& vol);
+    Json itemCopy(const AuthContext& ctx, const std::string& vol,
+                  const std::string& uid, const std::string& newName,
+                  const std::string& newParentUid);
+    Json itemDuplicates(const AuthContext& ctx, const std::string& vol);
+    Json itemHistogram(const AuthContext& ctx, const std::string& vol,
+                       const std::string& key, double rangeStart, double rangeEnd,
+                       int64_t buckets);
+    Json itemRename(const AuthContext& ctx, const std::string& vol,
+                    const std::string& uid, const std::string& newName);
+    Json itemMove(const AuthContext& ctx, const std::string& vol,
+                  const std::string& uid, const std::string& newParentUid);
+
+    // ---- maintenance ----
+    Json fsck(const AuthContext& ctx, const std::string& vol,
+              const std::vector<std::string>& passes);
+    Json fsinfo(const AuthContext& ctx, const std::string& vol);
+    Json statfs(const AuthContext& ctx, const std::string& vol);
+
+    // ---- helpers exposed to adapters ----
+    static bool validVolumeName(const std::string& name);
+    static bool validUid(const std::string& uid);
+    static std::string guessMime(const std::string& name);
+    static std::vector<std::string> tokenize(const std::string& text);
+
+private:
+    Item loadItem(const std::string& vol, const std::string& uid);
+    void checkRead(const AuthContext& ctx, const Item& item);
+    void checkWrite(const AuthContext& ctx, const Item& item);
+    void indexItemText(const std::string& vol, const Item& item);
+    bool matchesMode(const AuthContext& ctx, const Item& item, int64_t wantBits);
+    std::string storagePath(const std::string& hash) const;
+
+    std::shared_ptr<db::ItemRepository> items_;
+    std::shared_ptr<db::FtsRepository> fts_;
+    std::shared_ptr<storage::Storage> storage_;
+};
+
+} // namespace metafs
