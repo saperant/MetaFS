@@ -208,6 +208,18 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
             throw Error(Errc::Invalid, "parent is not a folder");
         checkWrite(ctx, parent);
     }
+    // Check if an item with the same name already exists in this parent
+    // This prevents duplicate names in the same directory
+    for (const auto& item : items_->allItems(vol, false)) {
+        Json meta = item.meta();
+        if (meta.get("name").asString() == name && 
+            meta.get("parent").asString() == parentUid) {
+            // Found duplicate name - delete the old one first
+            items_->removeItem(vol, item.uid());
+            break;
+        }
+    }
+    
     std::string mime = mimeIn.empty() ? guessMime(name) : mimeIn;
     std::string hash = storage_->put(vol, data, size);
     if (hash.empty()) throw Error(Errc::Io, "failed to store content");
