@@ -121,3 +121,23 @@ if(TARGET metafs_web)
   target_link_libraries(metafs-web PRIVATE metafs_web metafs_accessapi)
   metafs_warnings(metafs-web)
 endif()
+
+# ---- install ------------------------------------------------------------
+include(GNUInstallDirs)
+
+install(TARGETS mfs metafs-server
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(TARGET metafs-fuse)
+  install(TARGETS metafs-fuse RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+if(TARGET metafs-web)
+  install(TARGETS metafs-web RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/src/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/metafs
+        FILES_MATCHING PATTERN "*.hpp")
+install(FILES ${CMAKE_SOURCE_DIR}/docs/plans/architecture.md
+              ${CMAKE_SOURCE_DIR}/docs/plans/security.md
+              ${CMAKE_SOURCE_DIR}/docs/plans/milestones.md
+        DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES ${CMAKE_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
