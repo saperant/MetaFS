@@ -6,10 +6,15 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 int main(int argc, char** argv) {
     std::string remote;
     std::string volume;
+    // Build filtered argv without --volume and --remote arguments
+    // fuse_main doesn't understand our custom arguments
+    std::vector<std::string> fuseArgv;
+    fuseArgv.push_back(argv[0]);  // program name
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--remote" && i + 1 < argc) {
@@ -20,6 +25,8 @@ int main(int argc, char** argv) {
             volume = argv[++i];
         } else if (a.rfind("--volume=", 0) == 0) {
             volume = a.substr(std::string("--volume=").size());
+        } else {
+            fuseArgv.push_back(a);
         }
     }
     if (volume.empty()) {
@@ -49,7 +56,12 @@ int main(int argc, char** argv) {
         // volume must exist (security plan §6)
         api->volumeInfo(volume);
         metafs::FuseAdapter adapter(api, volume);
-        return adapter.run(argc, argv);
+        // Build argv for fuse_main
+        std::vector<char*> fuseArgvPtrs;
+        for (auto& s : fuseArgv) {
+            fuseArgvPtrs.push_back(&s[0]);
+        }
+        return adapter.run(static_cast<int>(fuseArgvPtrs.size()), fuseArgvPtrs.data());
     } catch (const metafs::Error& e) {
         std::cerr << "metafs-fuse: " << e.what() << "\n";
         return 1;

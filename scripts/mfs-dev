@@ -1,0 +1,19 @@
+#!/bin/bash
+# MetaFS Development CLI Wrapper
+# This wrapper runs the mfs CLI with development environment variables
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+
+# Set development environment
+export METAFS_ROOT="$HOME/.config/MetaFS"
+export METAFS_DB="$HOME/.config/MetaFS/metafs.db"
+
+# Ensure directories exist
+mkdir -p "$METAFS_ROOT"
+
+# Unset LD_LIBRARY_PATH to avoid conflicts with VSCode extension
+unset LD_LIBRARY_PATH
+
+# Run the CLI with all arguments
+"$REPO_ROOT/build/src/mfs" "$@"
