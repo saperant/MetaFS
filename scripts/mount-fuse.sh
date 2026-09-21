@@ -18,25 +18,26 @@ VOLUME=${1:-main}
 
 FUSE_BIN="$REPO_ROOT/build/src/metafs-fuse"
 
+# Check if already mounted
+if mountpoint -q "$METAFS_MOUNT" 2>/dev/null; then
+    echo "Error: $METAFS_MOUNT is already mounted."
+    echo "Use: $SCRIPT_DIR/umount-fuse.sh to unmount first."
+    exit 1
+fi
+
+# Check for and clean stale mount point
+if [ -d "$METAFS_MOUNT" ] && ! mountpoint -q "$METAFS_MOUNT" 2>/dev/null; then
+    echo "Warning: $METAFS_MOUNT is in a stale state. Cleaning up..."
+    fusermount -uz "$METAFS_MOUNT" 2>/dev/null || umount -l "$METAFS_MOUNT" 2>/dev/null || true
+    sleep 0.5
+    rmdir "$METAFS_MOUNT" 2>/dev/null || rm -rf "$METAFS_MOUNT"
+fi
+
 # Ensure directories exist
 mkdir -p "$METAFS_ROOT"
 mkdir -p "$METAFS_MOUNT"
 
 echo "Mounting MetaFS volume '$VOLUME' at $METAFS_MOUNT..."
-
-# Check if mount point exists
-if [ ! -d "$METAFS_MOUNT" ]; then
-    echo "Error: Mount point $METAFS_MOUNT does not exist."
-    echo "Run: mkdir -p $METAFS_MOUNT"
-    exit 1
-fi
-
-# Check if already mounted
-if mountpoint -q "$METAFS_MOUNT"; then
-    echo "Error: $METAFS_MOUNT is already mounted."
-    echo "Use: $SCRIPT_DIR/umount-fuse.sh to unmount first."
-    exit 1
-fi
 
 # Check if metafs-fuse binary exists
 if [ ! -x "$FUSE_BIN" ]; then
