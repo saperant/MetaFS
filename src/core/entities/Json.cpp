@@ -38,7 +38,8 @@ void dumpTo(const Json& j, std::string& out, int indent, int depth) {
     case Json::Type::String: {
         out += '"';
         const std::string& s = j.asString();
-        for (unsigned char c : s) {
+        for (char ch : s) {
+            unsigned char c = static_cast<unsigned char>(ch);
             switch (c) {
             case '"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;

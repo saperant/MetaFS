@@ -4,6 +4,7 @@
 #include "core/entities/Item.hpp"
 #include "core/entities/Json.hpp"
 #include "core/entities/Query.hpp"
+#include "core/ports/crypto/CryptoProvider.hpp"
 #include "core/ports/db/FtsRepository.hpp"
 #include "core/ports/db/ItemRepository.hpp"
 #include "core/ports/storage/Storage.hpp"
@@ -30,7 +31,8 @@ class AccessService {
 public:
     AccessService(std::shared_ptr<db::ItemRepository> items,
                   std::shared_ptr<db::FtsRepository> fts,
-                  std::shared_ptr<storage::Storage> storage);
+                  std::shared_ptr<storage::Storage> storage,
+                  std::shared_ptr<crypto::CryptoProvider> crypto = nullptr);
 
     // ---- volumes ----
     Json volumesList();
@@ -101,6 +103,7 @@ private:
     std::shared_ptr<db::ItemRepository> items_;
     std::shared_ptr<db::FtsRepository> fts_;
     std::shared_ptr<storage::Storage> storage_;
+    std::shared_ptr<crypto::CryptoProvider> crypto_;
 };
 
 } // namespace metafs

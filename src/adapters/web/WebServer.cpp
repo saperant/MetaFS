@@ -320,8 +320,8 @@ void WebServer::serve() {
                 authHeader = line.substr(std::strlen("Authorization:"));
             if (line.rfind("Content-Length:", 0) == 0)
                 contentLength =
-                    static_cast<size_t>(std::stoul(
-                        line.substr(std::strlen("Content-Length:"))));
+                    std::stoul(
+                        line.substr(std::strlen("Content-Length:")));
         }
         // enforce auth on /{volume} routes (security plan §1)
         bool authRequired = path.rfind("/auth/", 0) != 0;

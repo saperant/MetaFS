@@ -42,7 +42,7 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     storage_ = std::make_shared<storage::LocalStorage>(storageRoot_);
     crypto_ = std::make_shared<crypto::OpenSslCrypto>();
 
-    access_ = std::make_unique<AccessService>(items_, fts_, storage_);
+    access_ = std::make_unique<AccessService>(items_, fts_, storage_, crypto_);
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);

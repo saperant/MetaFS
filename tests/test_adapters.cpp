@@ -26,7 +26,7 @@ std::string tmpPath(const char* tag) {
     return std::string(dir) + "/" + tag;
 }
 
-AuthContext adminCtx() {
+[[maybe_unused]] AuthContext adminCtx() {
     AuthContext ctx;
     ctx.username = "admin";
     ctx.isAdmin = true;
@@ -58,7 +58,7 @@ TEST(crypto_pbkdf2_deterministic) {
 
 TEST(crypto_base64_roundtrip) {
     crypto::OpenSslCrypto c;
-    std::string data = "binary\x00\x01\x02data";
+    std::string data = "binary\x00\x01\x02" "data";
     std::string enc = c.base64Encode(data);
     std::string dec;
     CHECK(c.base64Decode(enc, dec));

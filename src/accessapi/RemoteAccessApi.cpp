@@ -202,7 +202,7 @@ bool RemoteAccessApi::itemGet(const std::string& vol, const std::string& uid,
         throw Error(Errc::Io, "invalid content payload");
     std::ofstream f(dstPath, std::ios::binary);
     if (!f) throw Error(Errc::Io, "cannot open " + dstPath);
-    f.write(decoded.data(), decoded.size());
+    f.write(decoded.data(), static_cast<std::streamsize>(decoded.size()));
     return true;
 }
 

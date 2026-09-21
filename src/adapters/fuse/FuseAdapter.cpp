@@ -129,6 +129,7 @@ int fuse_rename(const char* from, const char* to, unsigned int) {
 
 int fuse_utimens(const char* path, const struct timespec tv[2],
                  struct fuse_file_info*) {
+    (void)path;
     (void)tv;
     return 0;
 }
@@ -236,13 +237,11 @@ int FuseAdapter::writeFile(const std::string& path, const char* buf,
     try {
         std::string uid = uidForPath(path);
         std::string& buffer = writeBuffers_[uid];
-        if (static_cast<size_t>(off) > buffer.size()) buffer.resize(off);
-        buffer.replace(static_cast<size_t>(off), size, buf, size);
-        if (static_cast<size_t>(off) + size < buffer.size()) {
-            // keep tail
-        } else {
-            buffer.resize(static_cast<size_t>(off) + size);
-        }
+        if (off < 0) return -EINVAL;
+        size_t pos = static_cast<size_t>(off);
+        if (pos > buffer.size()) buffer.resize(pos);
+        buffer.replace(pos, size, buf, size);
+        if (pos + size > buffer.size()) buffer.resize(pos + size);
         return static_cast<int>(size);
     } catch (const Error& e) {
         return e.posixCode();

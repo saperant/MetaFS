@@ -12,7 +12,7 @@
 
 namespace metafs {
 namespace {
-int64_t nowSec() { return static_cast<int64_t>(::time(nullptr)); }
+int64_t nowSec() { return ::time(nullptr); }
 std::string toLower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
                    [](unsigned char c) { return std::tolower(c); });
@@ -27,7 +27,8 @@ std::string folderUid(const std::string& name) {
                        std::to_string(seq) + "|" +
                        std::to_string(::clock());
     unsigned long long h = 1469598103934665603ULL;
-    for (unsigned char c : seed) {
+    for (char ch : seed) {
+        unsigned char c = static_cast<unsigned char>(ch);
         h ^= c;
         h *= 1099511628211ULL;
     }
@@ -49,9 +50,10 @@ bool textMime(const std::string& mime) {
 } // namespace
 AccessService::AccessService(std::shared_ptr<db::ItemRepository> items,
                              std::shared_ptr<db::FtsRepository> fts,
-                             std::shared_ptr<storage::Storage> storage)
+                             std::shared_ptr<storage::Storage> storage,
+                             std::shared_ptr<crypto::CryptoProvider> crypto)
     : items_(std::move(items)), fts_(std::move(fts)),
-      storage_(std::move(storage)) {}
+      storage_(std::move(storage)), crypto_(std::move(crypto)) {}
 bool AccessService::validVolumeName(const std::string& name) {
     if (name.empty() || name.size() > 64) return false;
     for (char c : name) {
@@ -96,7 +98,8 @@ std::string AccessService::guessMime(const std::string& name) {
 std::vector<std::string> AccessService::tokenize(const std::string& text) {
     std::vector<std::string> words;
     std::string cur;
-    for (unsigned char c : text) {
+    for (char ch : text) {
+        unsigned char c = static_cast<unsigned char>(ch);
         if (std::isalnum(c)) {
             cur += static_cast<char>(std::tolower(c));
         } else if (!cur.empty()) {
@@ -581,7 +584,8 @@ Json AccessService::itemMove(const AuthContext& ctx, const std::string& vol,
 // ---- maintenance --------------------------------------------------------
 Json AccessService::fsck(const AuthContext& ctx, const std::string& vol,
                          const std::vector<std::string>& passesIn) {
-    requireVolume(ctx.username.empty() ? vol : vol);
+    (void)ctx;
+    requireVolume(vol);
     std::set<std::string> passes;
     for (const auto& p : passesIn) passes.insert(p);
     bool doData = passes.empty() || passes.count("data");
@@ -600,6 +604,26 @@ Json AccessService::fsck(const AuthContext& ctx, const std::string& vol,
                 e.set("pass", "data");
                 e.set("uid", item.uid());
                 e.set("error", "content object missing");
+                if (report.contains("errors"))
+                    report.get("errors").push(e);
+                else {
+                    Json arr = Json::makeArray();
+                    arr.push(e);
+                    report.set("errors", arr);
+                }
+                ++errors;
+            }
+        }
+        if (doHash && crypto_ && !item.hash().empty() &&
+            storage_->exists(vol, item.hash())) {
+            auto content = storage_->readAll(vol, item.hash());
+            std::string actual =
+                crypto_->sha256Hex(content.data(), content.size());
+            if (actual != item.hash()) {
+                Json e = Json::makeObject();
+                e.set("pass", "hash");
+                e.set("uid", item.uid());
+                e.set("error", "content hash mismatch");
                 if (report.contains("errors"))
                     report.get("errors").push(e);
                 else {
