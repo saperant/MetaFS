@@ -292,6 +292,14 @@ void Cli::printItem(const Json& meta, bool longListing, bool json,
 
 void Cli::printItems(const Json& items, bool longListing, bool json,
                      const std::string& format) {
+    if (json) {
+        // Output as a proper JSON array
+        Json arr = Json::makeArray();
+        for (const auto& item : items.array())
+            arr.push(item);
+        std::cout << arr.dumpPretty();
+        return;
+    }
     for (const auto& item : items.array())
         printItem(item, longListing, json, format);
 }
@@ -476,11 +484,12 @@ int Cli::cmdRm(int argc, char** argv) {
 }
 
 int Cli::cmdTrash(int argc, char** argv) {
-    (void)argc;
-    (void)argv;
+    auto args = argsToVector(argc, argv, 0);
+    bool json = hasFlag(args, "-j");
     Json trash = api_->itemTrash(volume_);
-    printItems(trash, false, false, "");
-    std::cout << "total " << trash.size() << " items in trash\n";
+    printItems(trash, false, json, "");
+    if (!json)
+        std::cout << "total " << trash.size() << " items in trash\n";
     return 0;
 }
 
@@ -538,6 +547,8 @@ int Cli::cmdDup(int argc, char** argv) {
 
 int Cli::cmdMkdir(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
+    (void)hasFlag(args, "-l");
+    (void)hasFlag(args, "-j");
     if (args.empty()) {
         std::cerr << "mkdir <name> [parent-uid]\n";
         return 1;

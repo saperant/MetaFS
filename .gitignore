@@ -1,4 +1,6 @@
 build/
+build2/
+build3/
 *.o
 *.a
 *.so
@@ -9,3 +11,12 @@ CMakeCache.txt
 CMakeFiles/
 Testing/
 .env
+TESTING_SUMMARY.md
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.coverage

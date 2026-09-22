@@ -214,8 +214,16 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
         Json meta = item.meta();
         if (meta.get("name").asString() == name && 
             meta.get("parent").asString() == parentUid) {
-            // Found duplicate name - delete the old one first
-            items_->removeItem(vol, item.uid());
+            // Found duplicate name - move old item to trash first
+            // so it can be recovered if needed (inline itemRm logic)
+            Json oldMeta = item.meta();
+            oldMeta.set("deleted", true);
+            oldMeta.set("utime", static_cast<double>(nowSec()));
+            Item updated(oldMeta);
+            updated.setUid(item.uid());
+            updated.setDeleted(true);
+            items_->upsertItem(vol, updated);
+            fts_->remove(vol, item.uid());
             break;
         }
     }

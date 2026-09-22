@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
             if (root) opts.root = root;
             const char* db = std::getenv("METAFS_DB");
             if (db) opts.dbPath = db;
-            opts.authEnabled = !remote.empty();
+            opts.authEnabled = false;  // Local mode uses ambient OS user, not network auth
             api = std::make_shared<metafs::LocalAccessApi>(opts);
         }
         metafs::Cli cli(api);

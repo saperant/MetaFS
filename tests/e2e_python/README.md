@@ -1,0 +1,131 @@
+# MetaFS Python E2E Test Suite
+
+This directory contains Python-based end-to-end tests for MetaFS that test the system through actual CLI operations (and potentially FUSE mounts in the future).
+
+## User Stories
+
+The tests are based on user stories documented in `user_stories.md`. Each test corresponds to one or more user stories.
+
+## Test Categories
+
+1. **CLI Operations** (`test_cli_operations.py`):
+   - File operations: add, modify, delete, purge
+   - Folder operations: create, nested hierarchies
+   - Metadata operations: set, get, query
+   - Maintenance: fsck, volume info
+   - Edge cases: duplicates, special characters, large files
+
+2. **FUSE Operations** (`test_fuse_operations.py`):
+   - Mount/unmount filesystem
+   - File operations through mount point (add, modify, delete)
+   - Directory operations through mount point
+   - FUSE-CLI interoperability
+   - Nested directory structures
+   - Bug regression tests for FUSE-specific issues
+
+3. **Bug Regression Tests**:
+   - Tests for specific bugs that have been fixed
+   - Ensures bugs don't reappear
+
+## Running Tests
+
+### Prerequisites
+
+1. Python 3.6+
+2. MetaFS built and installed (or built with `mfs` binary in build directory)
+3. Required Python packages (none currently, standard library only)
+
+### Running
+
+```bash
+# Run CLI tests
+python3 test_cli_operations.py
+
+# Run FUSE tests
+python3 test_fuse_operations.py
+
+# Run all Python e2e tests
+python3 test_cli_operations.py && python3 test_fuse_operations.py
+
+# Run specific test module
+python3 -m pytest test_cli_operations.py::test_us1_add_file_via_cli -v
+
+# With verbose output
+python3 test_cli_operations.py 2>&1 | tee test_results.log
+```
+
+### Environment Variables
+
+The tests use temporary directories and environment variables:
+- `METAFS_ROOT`: Storage root (set automatically by test harness)
+- `METAFS_DB`: SQLite database path (set automatically by test harness)
+
+### Prerequisites
+
+**CLI Tests**:
+- MetaFS built (produces `mfs` binary)
+
+**FUSE Tests**:
+- MetaFS built with FUSE support (`-DMETAFS_BUILD_FUSE=ON`)
+- `metafs-fuse` binary available
+- FUSE support in kernel
+- Appropriate permissions (root or user namespace support)
+- `fusermount` utility available
+
+## Test Development
+
+### Adding a New Test
+
+1. Create a new test function following the pattern:
+   ```python
+   def test_usX_description(harness):
+       """US-X: User story description"""
+       # Setup
+       volume = "test_unique_name"
+       harness.create_volume(volume)
+       
+       # Test operations
+       # ...
+       
+       # Assertions
+       assert condition, "Error message"
+       
+       print("✓ Test PASSED")
+   ```
+
+2. Add the test to the `tests` list in `run_tests()`
+
+### Test Structure
+
+- Each test should create its own volume to avoid conflicts
+- Use the `harness` object for all MetaFS operations
+- Cleanup is handled automatically by the test harness
+- Tests should be independent (no dependencies between tests)
+
+## Bug Fixes Found
+
+The following bugs were discovered and fixed through these tests:
+
+1. **Bug in mfs_main.cpp line 38**: `opts.authEnabled = !remote.empty();` was setting authEnabled to `true` for local mode when it should be `false`. Fixed by setting it explicitly to `false` for LocalAccessApi.
+2. **Bug in Cli.cpp printItems**: JSON output wasn't a proper array. Fixed to output a JSON array.
+3. **Bug in Cli.cpp cmdTrash**: Didn't handle `-j` flag for JSON output. Fixed to handle the flag.
+4. **Bug in Cli.cpp cmdMkdir**: Didn't strip flags from argument. Fixed to strip `--parent` flag.
+5. **Bug in FUSE adapter**: Files written via FUSE mount were not persisting to database because the `fuse_open` callback didn't handle `O_CREAT` flag and the `fuse_release` callback didn't create new files. Fixed by:
+   - Handling `O_CREAT` flag in `fuse_open` to allow file creation
+   - Storing write buffer by path for non-existent files in `writeFile`
+   - Handling both existing and new files in `fuse_release`
+
+## Known Issues
+
+1. CLI `put` command doesn't support `--parent` flag yet, limiting nested folder testing
+2. CLI `mkdir` command doesn't support `--parent` flag yet
+3. FUSE tests may fail if `/etc/fuse.conf` doesn't have `user_allow_other` set (requires root to modify)
+
+## Future Enhancements
+
+- [ ] FUSE mount/unmount tests
+- [ ] Concurrent operation tests
+- [ ] Performance benchmarks
+- [ ] Network mode tests (--remote flag)
+- [ ] Authentication tests
+- [ ] Stress tests with many files

@@ -4,6 +4,7 @@
 
 #define FUSE_USE_VERSION 31
 #include <fuse3/fuse.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -79,11 +80,18 @@ int fuse_rmdir(const char* path) {
     return g_adapter->removeDir(path);
 }
 
-int fuse_open(const char* path, struct fuse_file_info*) {
+int fuse_open(const char* path, struct fuse_file_info* fi) {
     try {
-        g_adapter->metaForPath(path);
+        // Check if file exists
+        Json meta = g_adapter->metaForPath(path);
+        (void)meta;
         return 0;
     } catch (const Error& e) {
+        // If file doesn't exist and O_CREAT is set, just return success
+        // The file will be created in fuse_release when data is written
+        if (e.code() == Errc::NoEntry && (fi->flags & O_CREAT)) {
+            return 0;
+        }
         return e.posixCode();
     }
 }
@@ -107,16 +115,34 @@ int fuse_truncate(const char* path, off_t size, struct fuse_file_info*) {
 int fuse_release(const char* path, struct fuse_file_info*) {
     auto* a = g_adapter;
     try {
+        // First try to find buffer by uid
         std::string uid = a->uidForPath(path);
         auto it = a->writeBuffers_.find(uid);
-        if (it == a->writeBuffers_.end()) return 0;
-        Json meta = a->metaForPath(path);
-        std::string name = meta.get("name").asString();
-        std::string parent = meta.get("parent").asString("0");
-        Json args;
-        a->api->itemPutData(a->volume, name, parent, it->second.data(),
-                            it->second.size());
-        a->writeBuffers_.erase(it);
+        if (it != a->writeBuffers_.end()) {
+            Json meta = a->metaForPath(path);
+            std::string name = meta.get("name").asString();
+            std::string parent = meta.get("parent").asString("0");
+            a->api->itemPutData(a->volume, name, parent, it->second.data(),
+                                it->second.size());
+            a->writeBuffers_.erase(it);
+            return 0;
+        }
+        // If not found by uid, try to find by path (new file)
+        it = a->writeBuffers_.find(std::string(path));
+        if (it != a->writeBuffers_.end()) {
+            // Extract name and parent from path
+            // Duplicate the logic from private methods
+            std::string p = path;
+            auto pos = p.rfind('/');
+            std::string name = (pos == std::string::npos || pos == 0) ? p : p.substr(pos + 1);
+            std::string dirPath = (pos == std::string::npos || pos == 0) ? "/" : p.substr(0, pos);
+            std::string parent = (dirPath == "/" || dirPath.empty()) ? "0" : a->uidForPath(dirPath);
+            a->api->itemPutData(a->volume, name, parent, it->second.data(),
+                                it->second.size());
+            a->writeBuffers_.erase(it);
+            return 0;
+        }
+        // No data was written
         return 0;
     } catch (const Error& e) {
         return e.posixCode();
@@ -244,6 +270,17 @@ int FuseAdapter::writeFile(const std::string& path, const char* buf,
         if (pos + size > buffer.size()) buffer.resize(pos + size);
         return static_cast<int>(size);
     } catch (const Error& e) {
+        // If file doesn't exist, use path as temporary key
+        // The actual uid will be determined when the file is created
+        if (e.code() == Errc::NoEntry) {
+            std::string& buffer = writeBuffers_[path];
+            if (off < 0) return -EINVAL;
+            size_t pos = static_cast<size_t>(off);
+            if (pos > buffer.size()) buffer.resize(pos);
+            buffer.replace(pos, size, buf, size);
+            if (pos + size > buffer.size()) buffer.resize(pos + size);
+            return static_cast<int>(size);
+        }
         return e.posixCode();
     }
 }
