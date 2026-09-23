@@ -7,6 +7,17 @@
 #include <iostream>
 #include <string>
 
+// Check if a string is a PostgreSQL connection string
+static bool isPostgresConnectionString(const std::string& s) {
+    return s.find("postgresql://") == 0 || s.find("postgres://") == 0 ||
+           s.find("host=") != std::string::npos || s.find("dbname=") != std::string::npos;
+}
+
+// Conditionally include PostgreSQL support
+#ifdef METAFS_WITH_POSTGRES
+#include "accessapi/PgAccessApi.hpp"
+#endif
+
 int main(int argc, char** argv) {
     try {
         std::string remote;
@@ -30,13 +41,33 @@ int main(int argc, char** argv) {
                 std::stoul(remote.substr(colon + 1)));
             api = std::make_shared<metafs::RemoteAccessApi>(host, port);
         } else {
-            metafs::LocalAccessApi::Options opts;
             const char* root = std::getenv("METAFS_ROOT");
-            if (root) opts.root = root;
             const char* db = std::getenv("METAFS_DB");
+            
+#ifdef METAFS_WITH_POSTGRES
+            if (db && isPostgresConnectionString(db)) {
+                // Use PostgreSQL
+                metafs::PgAccessApi::Options opts;
+                opts.connectionString = db;
+                if (root) opts.storageRoot = root;
+                opts.authEnabled = false;  // Local mode uses ambient OS user
+                api = std::make_shared<metafs::PgAccessApi>(opts);
+            } else {
+                // Use SQLite (default)
+                metafs::LocalAccessApi::Options opts;
+                if (root) opts.root = root;
+                if (db) opts.dbPath = db;
+                opts.authEnabled = false;  // Local mode uses ambient OS user, not network auth
+                api = std::make_shared<metafs::LocalAccessApi>(opts);
+            }
+#else
+            // PostgreSQL not enabled, use SQLite only
+            metafs::LocalAccessApi::Options opts;
+            if (root) opts.root = root;
             if (db) opts.dbPath = db;
-            opts.authEnabled = false;  // Local mode uses ambient OS user, not network auth
+            opts.authEnabled = false;
             api = std::make_shared<metafs::LocalAccessApi>(opts);
+#endif
         }
         metafs::Cli cli(api);
         return cli.run(argc, argv);

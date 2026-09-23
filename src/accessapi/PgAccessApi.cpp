@@ -1,0 +1,221 @@
+#include "accessapi/PgAccessApi.hpp"
+
+#include "adapters/localstorage/LocalStorage.hpp"
+#include "adapters/opensslcrypto/OpenSslCrypto.hpp"
+#include "adapters/sqlauth/SqlAuthenticator.hpp"
+#include "adapters/pgdb/PostgresDatabase.hpp"
+
+#include <cstdio>
+#include <cerrno>
+#include <fstream>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+namespace metafs {
+
+namespace {
+
+std::vector<uint8_t> readFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) throw Error(Errc::Io, "cannot open " + path);
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(f),
+                                std::istreambuf_iterator<char>());
+}
+
+} // namespace
+
+PgAccessApi::PgAccessApi(Options opts) {
+    storageRoot_ = opts.storageRoot.empty() ? "/var/lib/metafs" : opts.storageRoot;
+    authEnabled_ = opts.authEnabled;
+
+    ::umask(::umask(0077));
+    if (::mkdir(storageRoot_.c_str(), 0700) != 0 && errno != EEXIST)
+        throw Error(Errc::Io, "cannot create storage root " + storageRoot_);
+
+    // Use PostgreSQL database
+    auto pgdb = std::make_shared<db::PostgresDatabase>(opts.connectionString);
+    items_ = pgdb;
+    fts_ = pgdb;
+    users_ = pgdb;
+    
+    // Use local storage for content (files on disk)
+    storage_ = std::make_shared<storage::LocalStorage>(storageRoot_);
+    crypto_ = std::make_shared<crypto::OpenSslCrypto>();
+
+    access_ = std::make_unique<AccessService>(items_, fts_, storage_, crypto_);
+
+    auto authenticator =
+        std::make_shared<auth::SqlAuthenticator>(users_, crypto_);
+    auth_ = std::make_unique<AuthService>(authenticator, users_, crypto_);
+
+    // Local mode: the effective OS user is the user (security plan §2).
+    const char* user = ::getenv("USER");
+    ambientUsername_ = user ? user : "local";
+}
+
+AuthContext PgAccessApi::ambientContext() const {
+    AuthContext ctx;
+    ctx.userId = ambientUserId_;
+    ctx.username = ambientUsername_;
+    ctx.isAdmin = true;  // local mode: the OS user has full access
+    return ctx;
+}
+
+// ---- volumes ----
+
+Json PgAccessApi::volumesList() { return access_->volumesList(); }
+
+Json PgAccessApi::volumeCreate(const std::string& name) {
+    return access_->volumeCreate(ambientContext(), name);
+}
+
+bool PgAccessApi::volumeDrop(const std::string& name) {
+    return access_->volumeDrop(ambientContext(), name);
+}
+
+Json PgAccessApi::volumeInfo(const std::string& name) {
+    return access_->volumeInfo(ambientContext(), name);
+}
+
+// ---- items ----
+
+Json PgAccessApi::itemPut(const std::string& vol, const std::string& name,
+                         const std::string& parentUid,
+                         const std::string& srcPath) {
+    auto data = readFile(srcPath);
+    return access_->itemPut(ambientContext(), vol, parentUid, name,
+                            data.data(), static_cast<int64_t>(data.size()),
+                            "");
+}
+
+Json PgAccessApi::itemPutData(const std::string& vol,
+                             const std::string& name,
+                             const std::string& parentUid, const char* data,
+                             size_t len) {
+    return access_->itemPut(ambientContext(), vol, parentUid, name,
+                            reinterpret_cast<const uint8_t*>(data),
+                            static_cast<int64_t>(len), "");
+}
+
+bool PgAccessApi::itemGet(const std::string& vol, const std::string& uid,
+                         const std::string& dstPath) {
+    return access_->itemGet(ambientContext(), vol, uid, dstPath);
+}
+
+Json PgAccessApi::itemMeta(const std::string& vol, const std::string& uid) {
+    return access_->itemMeta(ambientContext(), vol, uid);
+}
+
+Json PgAccessApi::itemMetaSet(const std::string& vol, const std::string& uid,
+                             const Json& patch,
+                             const std::vector<std::string>& removeKeys) {
+    return access_->itemMetaSet(ambientContext(), vol, uid, patch, removeKeys);
+}
+
+Json PgAccessApi::itemList(const std::string& vol, const std::string& parentUid) {
+    return access_->itemList(ambientContext(), vol, parentUid);
+}
+
+Json PgAccessApi::itemFind(const std::string& vol, const Json& query,
+                          const std::string& sortKey, bool descending,
+                          int64_t skip, int64_t limit) {
+    return access_->itemFind(ambientContext(), vol, query, sortKey,
+                             descending, skip, limit);
+}
+
+Json PgAccessApi::itemFullTextSearch(const std::string& vol,
+                                    const std::string& term) {
+    return access_->itemFullTextSearch(ambientContext(), vol, term);
+}
+
+bool PgAccessApi::itemRm(const std::string& vol, const std::string& uid) {
+    return access_->itemRm(ambientContext(), vol, uid);
+}
+
+bool PgAccessApi::itemUndelete(const std::string& vol, const std::string& uid) {
+    return access_->itemUndelete(ambientContext(), vol, uid);
+}
+
+bool PgAccessApi::itemPurge(const std::string& vol, const std::string& uid) {
+    return access_->itemPurge(ambientContext(), vol, uid);
+}
+
+Json PgAccessApi::itemTrash(const std::string& vol) {
+    return access_->itemTrash(ambientContext(), vol);
+}
+
+Json PgAccessApi::itemCopy(const std::string& vol, const std::string& uid,
+                          const std::string& newName,
+                          const std::string& newParentUid) {
+    return access_->itemCopy(ambientContext(), vol, uid, newName, newParentUid);
+}
+
+Json PgAccessApi::itemDuplicates(const std::string& vol) {
+    return access_->itemDuplicates(ambientContext(), vol);
+}
+
+Json PgAccessApi::itemHistogram(const std::string& vol, const std::string& key,
+                               double rangeStart, double rangeEnd,
+                               int64_t buckets) {
+    return access_->itemHistogram(ambientContext(), vol, key, rangeStart,
+                                   rangeEnd, buckets);
+}
+
+Json PgAccessApi::itemRename(const std::string& vol, const std::string& uid,
+                            const std::string& newName) {
+    return access_->itemRename(ambientContext(), vol, uid, newName);
+}
+
+Json PgAccessApi::itemMove(const std::string& vol, const std::string& uid,
+                          const std::string& newParentUid) {
+    return access_->itemMove(ambientContext(), vol, uid, newParentUid);
+}
+
+Json PgAccessApi::itemMkdir(const std::string& vol, const std::string& name,
+                           const std::string& parentUid) {
+    return access_->itemMkdir(ambientContext(), vol, parentUid, name);
+}
+
+// ---- maintenance ----
+
+Json PgAccessApi::fsck(const std::string& vol,
+                      const std::vector<std::string>& passes) {
+    return access_->fsck(ambientContext(), vol, passes);
+}
+
+Json PgAccessApi::fsinfo(const std::string& vol) {
+    return access_->fsinfo(ambientContext(), vol);
+}
+
+// ---- auth ----
+
+Json PgAccessApi::authRegister(const std::string& username,
+                             const std::string& secret, bool admin) {
+    if (!authEnabled_) {
+        throw Error(Errc::NotImpl, "auth not enabled");
+    }
+    return auth_->authRegister(username, secret, admin);
+}
+
+Json PgAccessApi::authLogin(const std::string& username,
+                           const std::string& secret) {
+    if (!authEnabled_) {
+        throw Error(Errc::NotImpl, "auth not enabled");
+    }
+    return auth_->authLogin(username, secret);
+}
+
+bool PgAccessApi::authLogout(const std::string& token) {
+    if (!authEnabled_) return false;
+    return auth_->authLogout(token);
+}
+
+Json PgAccessApi::authVerify(const std::string& token) {
+    if (!authEnabled_) {
+        throw Error(Errc::NotImpl, "auth not enabled");
+    }
+    return auth_->authVerify(token);
+}
+
+} // namespace metafs

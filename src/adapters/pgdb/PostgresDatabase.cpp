@@ -1,0 +1,494 @@
+#include "adapters/pgdb/PostgresDatabase.hpp"
+
+#include "core/entities/Json.hpp"
+
+#include <stdexcept>
+#include <vector>
+
+namespace metafs::db {
+
+namespace {
+
+void check(PGconn* conn, PGresult* res, const char* context) {
+    if (!res) {
+        throw std::runtime_error(std::string(context) + ": PQexec failed: " + 
+                                 PQerrorMessage(conn));
+    }
+    ExecStatusType status = PQresultStatus(res);
+    if (status != PGRES_COMMAND_OK && status != PGRES_TUPLES_OK) {
+        std::string err = PQerrorMessage(conn);
+        PQclear(res);
+        throw std::runtime_error(std::string(context) + ": " + err);
+    }
+}
+
+void check_conn(PGconn* conn, const char* context) {
+    if (PQstatus(conn) != CONNECTION_OK) {
+        std::string err = PQerrorMessage(conn);
+        throw std::runtime_error(std::string(context) + ": " + err);
+    }
+}
+
+// Simple RAII wrapper for PGresult
+struct PgResult {
+    PGresult* res = nullptr;
+    explicit PgResult(PGconn* conn, const char* sql) {
+        res = PQexec(conn, sql);
+    }
+    ~PgResult() { if (res) PQclear(res); }
+    PGresult* get() const { return res; }
+};
+
+// Helper to get string value from result
+std::string get_text(PGresult* res, int row, int col) {
+    if (!res || row >= PQntuples(res) || col >= PQnfields(res)) return "";
+    char* val = PQgetvalue(res, row, col);
+    return val ? val : "";
+}
+
+// Helper to get int64 value from result
+int64_t get_int64(PGresult* res, int row, int col) {
+    std::string val = get_text(res, row, col);
+    if (val.empty()) return 0;
+    return std::atoll(val.c_str());
+}
+
+// Helper to get double value from result
+double get_double(PGresult* res, int row, int col) {
+    std::string val = get_text(res, row, col);
+    if (val.empty()) return 0.0;
+    return std::stod(val.c_str());
+}
+
+// Helper to get bool value from result (stored as integer 0/1)
+bool get_bool(PGresult* res, int row, int col) {
+    int64_t val = get_int64(res, row, col);
+    return val != 0;
+}
+
+// Helper to escape strings for SQL
+std::string escape_sql(const std::string& s) {
+    std::string out;
+    for (char c : s) {
+        if (c == '\'') out += "\\'";
+        else if (c == '\\') out += "\\\\";
+        else out += c;
+    }
+    return out;
+}
+
+} // namespace
+
+PostgresDatabase::PostgresDatabase(const std::string& connectionString) {
+    conn_ = PQconnectdb(connectionString.c_str());
+    check_conn(conn_, "PQconnectdb");
+    
+    // Set up schema
+    exec("CREATE TABLE IF NOT EXISTS volumes ("
+         " name TEXT PRIMARY KEY,"
+         " uid TEXT NOT NULL,"
+         " ctime BIGINT NOT NULL,"
+         " owner_id BIGINT NOT NULL DEFAULT 0)");
+    
+    exec("CREATE TABLE IF NOT EXISTS items ("
+         " uid TEXT NOT NULL,"
+         " vol TEXT NOT NULL,"
+         " meta TEXT NOT NULL,"
+         " deleted INTEGER NOT NULL DEFAULT 0,"
+         " PRIMARY KEY (uid, vol))");
+    
+    exec("CREATE INDEX IF NOT EXISTS items_vol_idx ON items (vol)");
+    exec("CREATE INDEX IF NOT EXISTS items_uid_idx ON items (uid)");
+    
+    exec("CREATE TABLE IF NOT EXISTS fts ("
+         " word TEXT NOT NULL,"
+         " uid TEXT NOT NULL,"
+         " vol TEXT NOT NULL,"
+         " PRIMARY KEY (word, uid, vol))");
+    
+    exec("CREATE INDEX IF NOT EXISTS fts_vol_idx ON fts (vol)");
+    exec("CREATE INDEX IF NOT EXISTS fts_word_idx ON fts (word)");
+    
+    exec("CREATE TABLE IF NOT EXISTS users ("
+         " id BIGSERIAL PRIMARY KEY,"
+         " username TEXT NOT NULL UNIQUE,"
+         " salt TEXT NOT NULL,"
+         " hash TEXT NOT NULL,"
+         " admin INTEGER NOT NULL DEFAULT 0,"
+         " enabled INTEGER NOT NULL DEFAULT 1)");
+    
+    exec("CREATE TABLE IF NOT EXISTS sessions ("
+         " token TEXT PRIMARY KEY,"
+         " user_id BIGINT NOT NULL,"
+         " created_at DOUBLE PRECISION NOT NULL,"
+         " expires_at DOUBLE PRECISION NOT NULL)");
+    
+    exec("CREATE INDEX IF NOT EXISTS sessions_token_idx ON sessions (token)");
+}
+
+PostgresDatabase::~PostgresDatabase() {
+    if (conn_) {
+        PQfinish(conn_);
+        conn_ = nullptr;
+    }
+}
+
+void PostgresDatabase::exec(const char* sql) {
+    PgResult res(conn_, sql);
+    check(conn_, res.get(), "exec");
+}
+
+// ============================================================================
+// ItemRepository Implementation
+// ============================================================================
+
+bool PostgresDatabase::volumeExists(const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT 1 FROM volumes WHERE name = '" + escaped_vol + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "volumeExists");
+    return PQntuples(res.get()) > 0;
+}
+
+std::vector<std::string> PostgresDatabase::volumes() {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<std::string> out;
+    PgResult res(conn_, "SELECT name FROM volumes ORDER BY name");
+    check(conn_, res.get(), "volumes");
+    for (int i = 0; i < PQntuples(res.get()); i++) {
+        out.push_back(get_text(res.get(), i, 0));
+    }
+    return out;
+}
+
+void PostgresDatabase::createVolume(const std::string& vol,
+                                    const std::string& uid, int64_t ctime,
+                                    int64_t ownerId) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string escaped_uid = escape_sql(uid);
+    std::string sql = "INSERT INTO volumes (name, uid, ctime, owner_id) "
+                      "VALUES ('" + escaped_vol + "', '" + escaped_uid + "', " +
+                      std::to_string(ctime) + ", " + std::to_string(ownerId) + ")";
+    exec(sql.c_str());
+}
+
+bool PostgresDatabase::dropVolume(const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    
+    exec(("DELETE FROM items WHERE vol = '" + escaped_vol + "'").c_str());
+    exec(("DELETE FROM fts WHERE vol = '" + escaped_vol + "'").c_str());
+    exec(("DELETE FROM volumes WHERE name = '" + escaped_vol + "'").c_str());
+    
+    return true;
+}
+
+std::string PostgresDatabase::volumeUid(const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT uid FROM volumes WHERE name = '" + escaped_vol + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "volumeUid");
+    if (PQntuples(res.get()) == 0) return "";
+    return get_text(res.get(), 0, 0);
+}
+
+int64_t PostgresDatabase::volumeCtime(const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT ctime FROM volumes WHERE name = '" + escaped_vol + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "volumeCtime");
+    if (PQntuples(res.get()) == 0) return 0;
+    return get_int64(res.get(), 0, 0);
+}
+
+int64_t PostgresDatabase::volumeOwner(const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT owner_id FROM volumes WHERE name = '" + escaped_vol + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "volumeOwner");
+    if (PQntuples(res.get()) == 0) return 0;
+    return get_int64(res.get(), 0, 0);
+}
+
+void PostgresDatabase::upsertItem(const std::string& vol, const Item& item) {
+    std::lock_guard<std::mutex> lock(mu_);
+    
+    std::string meta_str = item.meta().dump();
+    std::string escaped_uid = escape_sql(item.uid());
+    std::string escaped_vol = escape_sql(vol);
+    std::string escaped_meta = escape_sql(meta_str);
+    
+    int deleted = item.deleted() || item.meta().get("deleted").asBool(false) ? 1 : 0;
+    
+    std::string sql = "INSERT INTO items (uid, vol, meta, deleted) "
+                      "VALUES ('" + escaped_uid + "', '" + escaped_vol + "', '" + escaped_meta + "', " + 
+                      std::to_string(deleted) + ") "
+                      "ON CONFLICT (uid, vol) DO UPDATE SET "
+                      "meta = EXCLUDED.meta, deleted = EXCLUDED.deleted";
+    exec(sql.c_str());
+}
+
+std::optional<Item> PostgresDatabase::getItem(const std::string& vol,
+                                              const std::string& uid) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_uid = escape_sql(uid);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT meta, deleted FROM items WHERE uid = '" + escaped_uid + 
+                      "' AND vol = '" + escaped_vol + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "getItem");
+    
+    if (PQntuples(res.get()) == 0) return std::nullopt;
+    
+    std::string meta_str = get_text(res.get(), 0, 0);
+    bool is_deleted = get_int64(res.get(), 0, 1) != 0;
+    
+    Json meta;
+    if (!Json::parse(meta_str, meta)) return std::nullopt;
+    
+    Item item(meta);
+    item.setUid(uid);
+    item.setDeleted(is_deleted || meta.get("deleted").asBool(false));
+    return item;
+}
+
+void PostgresDatabase::removeItem(const std::string& vol,
+                                  const std::string& uid) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_uid = escape_sql(uid);
+    std::string escaped_vol = escape_sql(vol);
+    
+    exec(("DELETE FROM items WHERE uid = '" + escaped_uid + "' AND vol = '" + escaped_vol + "'").c_str());
+    exec(("DELETE FROM fts WHERE uid = '" + escaped_uid + "' AND vol = '" + escaped_vol + "'").c_str());
+}
+
+std::vector<Item> PostgresDatabase::allItems(const std::string& vol,
+                                           bool includeDeleted) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<Item> out;
+    std::string escaped_vol = escape_sql(vol);
+    
+    std::string condition = includeDeleted ? "vol = '" + escaped_vol + "'" :
+                          "vol = '" + escaped_vol + "' AND deleted = 0";
+    std::string sql = "SELECT uid, meta, deleted FROM items WHERE " + condition;
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "allItems");
+    
+    for (int i = 0; i < PQntuples(res.get()); i++) {
+        std::string uid = get_text(res.get(), i, 0);
+        std::string meta_str = get_text(res.get(), i, 1);
+        bool is_deleted = get_int64(res.get(), i, 2) != 0;
+        
+        Json meta;
+        if (!Json::parse(meta_str, meta)) continue;
+        
+        Item item(meta);
+        item.setUid(uid);
+        item.setDeleted(is_deleted);
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
+int64_t PostgresDatabase::countItems(const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT COUNT(*) FROM items WHERE vol = '" + escaped_vol + "' AND deleted = 0";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "countItems");
+    if (PQntuples(res.get()) == 0) return 0;
+    return get_int64(res.get(), 0, 0);
+}
+
+// ============================================================================
+// FtsRepository Implementation
+// ============================================================================
+
+void PostgresDatabase::index(const std::string& vol, const std::string& uid,
+                            const std::vector<std::string>& words) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_uid = escape_sql(uid);
+    std::string escaped_vol = escape_sql(vol);
+    
+    // Delete existing entries for this uid/vol
+    exec(("DELETE FROM fts WHERE uid = '" + escaped_uid + "' AND vol = '" + escaped_vol + "'").c_str());
+    
+    // Insert new words
+    for (const auto& word : words) {
+        std::string escaped_word = escape_sql(word);
+        std::string insert_sql = "INSERT INTO fts (word, uid, vol) VALUES ('" + escaped_word + 
+                                "', '" + escaped_uid + "', '" + escaped_vol + "')";
+        exec(insert_sql.c_str());
+    }
+}
+
+void PostgresDatabase::remove(const std::string& vol, const std::string& uid) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_uid = escape_sql(uid);
+    std::string escaped_vol = escape_sql(vol);
+    exec(("DELETE FROM fts WHERE uid = '" + escaped_uid + "' AND vol = '" + escaped_vol + "'").c_str());
+}
+
+std::vector<std::string> PostgresDatabase::find(const std::string& vol,
+                                              const std::string& word) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<std::string> out;
+    std::string escaped_word = escape_sql(word);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT uid FROM fts WHERE word = '" + escaped_word + 
+                      "' AND vol = '" + escaped_vol + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "fts_find");
+    
+    for (int i = 0; i < PQntuples(res.get()); i++) {
+        out.push_back(get_text(res.get(), i, 0));
+    }
+    return out;
+}
+
+int64_t PostgresDatabase::wordCount(const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT COUNT(*) FROM fts WHERE vol = '" + escaped_vol + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "wordCount");
+    if (PQntuples(res.get()) == 0) return 0;
+    return get_int64(res.get(), 0, 0);
+}
+
+// ============================================================================
+// UserRepository Implementation
+// ============================================================================
+
+std::optional<User> PostgresDatabase::findByName(const std::string& username) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_username = escape_sql(username);
+    std::string sql = "SELECT id, username, salt, hash, admin, enabled "
+                      "FROM users WHERE username = '" + escaped_username + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "findByName");
+    
+    if (PQntuples(res.get()) == 0) return std::nullopt;
+    
+    User u;
+    u.id = get_int64(res.get(), 0, 0);
+    u.username = get_text(res.get(), 0, 1);
+    u.saltHex = get_text(res.get(), 0, 2);
+    u.hashHex = get_text(res.get(), 0, 3);
+    u.admin = get_bool(res.get(), 0, 4);
+    u.enabled = get_bool(res.get(), 0, 5);
+    return u;
+}
+
+std::optional<User> PostgresDatabase::findById(int64_t id) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string sql = "SELECT id, username, salt, hash, admin, enabled "
+                      "FROM users WHERE id = " + std::to_string(id);
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "findById");
+    
+    if (PQntuples(res.get()) == 0) return std::nullopt;
+    
+    User u;
+    u.id = get_int64(res.get(), 0, 0);
+    u.username = get_text(res.get(), 0, 1);
+    u.saltHex = get_text(res.get(), 0, 2);
+    u.hashHex = get_text(res.get(), 0, 3);
+    u.admin = get_bool(res.get(), 0, 4);
+    u.enabled = get_bool(res.get(), 0, 5);
+    return u;
+}
+
+void PostgresDatabase::createUser(const User& user) {
+    std::lock_guard<std::mutex> lock(mu_);
+    
+    int admin = user.admin ? 1 : 0;
+    int enabled = user.enabled ? 1 : 0;
+    
+    std::string escaped_username = escape_sql(user.username);
+    std::string escaped_salt = escape_sql(user.saltHex);
+    std::string escaped_hash = escape_sql(user.hashHex);
+    
+    std::string sql = "INSERT INTO users (username, salt, hash, admin, enabled) "
+                      "VALUES ('" + escaped_username + "', '" + escaped_salt + 
+                      "', '" + escaped_hash + "', " + std::to_string(admin) + 
+                      ", " + std::to_string(enabled) + ")";
+    exec(sql.c_str());
+}
+
+std::vector<User> PostgresDatabase::allUsers() {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<User> out;
+    PgResult res(conn_, "SELECT id, username, salt, hash, admin, enabled FROM users");
+    check(conn_, res.get(), "allUsers");
+    
+    for (int i = 0; i < PQntuples(res.get()); i++) {
+        User u;
+        u.id = get_int64(res.get(), i, 0);
+        u.username = get_text(res.get(), i, 1);
+        u.saltHex = get_text(res.get(), i, 2);
+        u.hashHex = get_text(res.get(), i, 3);
+        u.admin = get_bool(res.get(), i, 4);
+        u.enabled = get_bool(res.get(), i, 5);
+        out.push_back(std::move(u));
+    }
+    return out;
+}
+
+int64_t PostgresDatabase::countUsers() {
+    std::lock_guard<std::mutex> lock(mu_);
+    PgResult res(conn_, "SELECT COUNT(*) FROM users");
+    check(conn_, res.get(), "countUsers");
+    if (PQntuples(res.get()) == 0) return 0;
+    return get_int64(res.get(), 0, 0);
+}
+
+void PostgresDatabase::saveSession(const Session& session) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_token = escape_sql(session.token);
+    
+    std::string sql = "INSERT INTO sessions (token, user_id, created_at, expires_at) "
+                      "VALUES ('" + escaped_token + "', " + std::to_string(session.userId) +
+                      ", " + std::to_string(session.createdAt) + ", " +
+                      std::to_string(session.expiresAt) + ") "
+                      "ON CONFLICT (token) DO UPDATE SET "
+                      "user_id = EXCLUDED.user_id, created_at = EXCLUDED.created_at, "
+                      "expires_at = EXCLUDED.expires_at";
+    exec(sql.c_str());
+}
+
+std::optional<Session> PostgresDatabase::findSession(const std::string& token) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_token = escape_sql(token);
+    std::string sql = "SELECT token, user_id, created_at, expires_at "
+                      "FROM sessions WHERE token = '" + escaped_token + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "findSession");
+    
+    if (PQntuples(res.get()) == 0) return std::nullopt;
+    
+    Session s;
+    s.token = get_text(res.get(), 0, 0);
+    s.userId = get_int64(res.get(), 0, 1);
+    s.createdAt = get_double(res.get(), 0, 2);
+    s.expiresAt = get_double(res.get(), 0, 3);
+    return s;
+}
+
+void PostgresDatabase::deleteSession(const std::string& token) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_token = escape_sql(token);
+    std::string sql = "DELETE FROM sessions WHERE token = '" + escaped_token + "'";
+    exec(sql.c_str());
+}
+
+void PostgresDatabase::pruneSessions(double now) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string sql = "DELETE FROM sessions WHERE expires_at < " + std::to_string(now);
+    exec(sql.c_str());
+}

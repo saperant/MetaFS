@@ -21,6 +21,18 @@ target_include_directories(metafs_sqlitedb PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_sqlitedb PUBLIC metafs_core SQLite::SQLite3)
 metafs_warnings(metafs_sqlitedb)
 
+# PostgreSQL database adapter (Database API)
+if(METAFS_WITH_POSTGRES AND PostgreSQL_FOUND)
+  add_library(metafs_pgdb
+    adapters/pgdb/PostgresDatabase.cpp
+  )
+  target_include_directories(metafs_pgdb PUBLIC ${CMAKE_SOURCE_DIR}/src)
+  target_link_libraries(metafs_pgdb PUBLIC metafs_core)
+  target_include_directories(metafs_pgdb PRIVATE ${PostgreSQL_INCLUDE_DIR})
+  target_link_libraries(metafs_pgdb PRIVATE ${PostgreSQL_LIBRARY})
+  metafs_warnings(metafs_pgdb)
+endif()
+
 # Local filesystem storage adapter (Storage API)
 add_library(metafs_localstorage
   adapters/localstorage/LocalStorage.cpp
@@ -66,6 +78,17 @@ target_link_libraries(metafs_accessapi
          metafs_opensslcrypto metafs_sqlauth)
 metafs_warnings(metafs_accessapi)
 
+# PostgreSQL Access API
+if(METAFS_WITH_POSTGRES AND PostgreSQL_FOUND)
+  add_library(metafs_pgaccessapi
+    accessapi/PgAccessApi.cpp
+  )
+  target_include_directories(metafs_pgaccessapi PUBLIC ${CMAKE_SOURCE_DIR}/src)
+  target_link_libraries(metafs_pgaccessapi
+    PUBLIC metafs_accessapi metafs_pgdb)
+  metafs_warnings(metafs_pgaccessapi)
+endif()
+
 # S3 storage adapter (Storage API) — requires OpenSSL
 if(METAFS_HAVE_OPENSSL)
   add_library(metafs_s3storage
@@ -104,6 +127,9 @@ endif()
 
 add_executable(mfs bin/mfs_main.cpp)
 target_link_libraries(mfs PRIVATE metafs_accessapi metafs_cli)
+if(METAFS_WITH_POSTGRES AND PostgreSQL_FOUND)
+  target_link_libraries(mfs PRIVATE metafs_pgaccessapi)
+endif()
 metafs_warnings(mfs)
 
 add_executable(metafs-server bin/server_main.cpp)

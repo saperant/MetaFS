@@ -20,6 +20,34 @@ find_package(Threads REQUIRED)
 find_package(SQLite3 3.22 REQUIRED)
 
 find_package(OpenSSL)
+
+# PostgreSQL support
+# Note: Requires postgresql-devel or libpq-dev package to be installed
+# Enable with -DMETAFS_WITH_POSTGRES=ON
+if(METAFS_WITH_POSTGRES)
+  find_path(PostgreSQL_INCLUDE_DIR
+    NAMES libpq-fe.h
+    PATHS /usr/include/postgresql /usr/local/include/postgresql /usr/include /usr/local/include
+  )
+  find_library(PostgreSQL_LIBRARY
+    NAMES pq
+    PATHS /usr/lib64 /usr/lib /usr/local/lib64 /usr/local/lib
+  )
+  
+  if(PostgreSQL_INCLUDE_DIR AND PostgreSQL_LIBRARY)
+    set(PostgreSQL_FOUND TRUE)
+    message(STATUS "Found PostgreSQL: ${PostgreSQL_LIBRARY}")
+    message(STATUS "  Includes: ${PostgreSQL_INCLUDE_DIR}")
+  else()
+    message(WARNING "PostgreSQL development files not found. Install postgresql-devel or libpq-dev. PostgreSQL adapter will not be built.")
+    set(METAFS_WITH_POSTGRES OFF)
+  endif()
+endif()
+
+# MariaDB support
+if(METAFS_WITH_MARIADB)
+  find_package(MariaDB REQUIRED)
+endif()
 if(OpenSSL_FOUND)
   set(METAFS_HAVE_OPENSSL ON)
 endif()
