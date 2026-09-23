@@ -455,7 +455,7 @@ int Cli::cmdPut(int argc, char** argv) {
     std::string name =
         args.size() > 1 ? args[1] : src.substr(src.rfind('/') + 1);
     std::string parent = optValue(args, "--parent", "0");
-    if (parent == "0" && args.size() > 2) {
+    if (parent == "0" && args.size() > 2 && args[2].rfind("--", 0) != 0) {
         parent = args[2];
     }
     Json meta = api_->itemPut(volume_, name, parent, src);
@@ -525,7 +525,7 @@ int Cli::cmdCp(int argc, char** argv) {
         return 1;
     }
     std::string parent = optValue(args, "--parent", "");
-    if (parent.empty() && args.size() > 2) {
+    if (parent.empty() && args.size() > 2 && args[2].rfind("--", 0) != 0) {
         parent = args[2];
     }
     Json meta = api_->itemCopy(volume_, args[0], args[1], parent);
@@ -560,7 +560,7 @@ int Cli::cmdMkdir(int argc, char** argv) {
         return 1;
     }
     std::string parent = optValue(args, "--parent", "0");
-    if (parent == "0" && args.size() > 1) {
+    if (parent == "0" && args.size() > 1 && args[1].rfind("--", 0) != 0) {
         parent = args[1];
     }
     Json meta = api_->itemMkdir(volume_, args[0], parent);
