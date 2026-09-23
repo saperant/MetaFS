@@ -23,7 +23,31 @@ The tests are based on user stories documented in `user_stories.md`. Each test c
    - Nested directory structures
    - Bug regression tests for FUSE-specific issues
 
-3. **Bug Regression Tests**:
+3. **Network Operations** (`test_network_operations.py`):
+   - Server startup and connectivity
+   - Volume operations via network (create, list, drop, info)
+   - User authentication (register, login, JWT tokens)
+   - File operations via network (put, get, list)
+   - Parent flag support via network
+   - Concurrent operations
+
+4. **Web Server Operations** (`test_web_operations.py`):
+   - HTTP server startup
+   - REST API endpoints (GET /, GET /{volume}/, GET /{volume}/items)
+   - JWT authentication flow (POST /auth/register, POST /auth/login)
+   - Query/filter operations via web
+   - Authorization enforcement (401 for unauthenticated access)
+   - Datasets endpoint
+
+5. **Metadata Operations** (`test_metadata_operations.py`):
+   - JPEG images: metadata, MQL queries, custom fields
+   - MP3 audio: metadata, duration queries, smart values
+   - PDF books: metadata, full-text search, categorical queries
+   - Cross-type: mixed file types, type-based queries
+   - Metadata management: update, remove, tags
+   - Histograms: size distributions, range queries
+
+6. **Bug Regression Tests**:
    - Tests for specific bugs that have been fixed
    - Ensures bugs don't reappear
 
@@ -44,8 +68,21 @@ python3 test_cli_operations.py
 # Run FUSE tests
 python3 test_fuse_operations.py
 
+# Run network tests
+python3 test_network_operations.py
+
+# Run web server tests
+python3 test_web_operations.py
+
+# Run metadata tests
+python3 test_metadata_operations.py
+
 # Run all Python e2e tests
-python3 test_cli_operations.py && python3 test_fuse_operations.py
+python3 test_cli_operations.py && \
+  python3 test_fuse_operations.py && \
+  python3 test_network_operations.py && \
+  python3 test_web_operations.py && \
+  python3 test_metadata_operations.py
 
 # Run specific test module
 python3 -m pytest test_cli_operations.py::test_us1_add_file_via_cli -v
@@ -71,6 +108,17 @@ The tests use temporary directories and environment variables:
 - FUSE support in kernel
 - Appropriate permissions (root or user namespace support)
 - `fusermount` utility available
+
+**Network Tests**:
+- MetaFS built (produces `metafs-server` binary)
+- OpenSSL available (for crypto operations)
+- Free port (default: 21080)
+
+**Web Server Tests**:
+- MetaFS built with web support (`-DMETAFS_BUILD_WEB=ON`)
+- `metafs-web` binary available
+- OpenSSL available (for JWT and TLS)
+- Free port (default: 21081)
 
 ## Test Development
 

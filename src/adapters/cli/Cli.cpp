@@ -99,16 +99,16 @@ void Cli::usage() {
            "  meta --key ... <uid>                  show key\n"
            "  meta --key= ... <uid>                 remove key\n"
            "  tag +tag|-tag|=t1,t2 <uid>            manage tags (mtag)\n"
-           "  put <src-path> [name]                import a file into the "
+           "  put <src-path> [name] [--parent <uid>] import a file into the "
            "volume\n"
            "  get <uid> <dst-path>                  export content\n"
            "  rm <uid>                              move to trash (mrm)\n"
            "  trash                                 list trash (mrm -t)\n"
            "  undelete <uid>                        restore (murm)\n"
            "  purge <uid>                           purge entirely\n"
-           "  cp <uid> <new-name> [new-parent]      copy item (mcp)\n"
+           "  cp <uid> <new-name> [--parent <uid>] copy item (mcp)\n"
            "  dup                                   list duplicates (mdup)\n"
-           "  mkdir <name> [parent-uid]             create folder\n"
+           "  mkdir <name> [--parent <uid>]         create folder\n"
            "  fsck [data|metadata|hash]             check volume (mfsck)\n"
            "  fsinfo                                volume info (mfsinfo)\n"
            "  hist <key> [range] [buckets]          histogram (mfind -H)\n"
@@ -448,13 +448,16 @@ int Cli::cmdTag(int argc, char** argv) {
 int Cli::cmdPut(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
     if (args.empty()) {
-        std::cerr << "put <src-path> [name] [parent-uid]\n";
+        std::cerr << "put <src-path> [name] [--parent <uid>]\n";
         return 1;
     }
     std::string src = args[0];
     std::string name =
         args.size() > 1 ? args[1] : src.substr(src.rfind('/') + 1);
-    std::string parent = args.size() > 2 ? args[2] : "0";
+    std::string parent = optValue(args, "--parent", "0");
+    if (parent == "0" && args.size() > 2) {
+        parent = args[2];
+    }
     Json meta = api_->itemPut(volume_, name, parent, src);
     std::cout << "stored " << name << " uid=" << meta.get("uid").asString()
               << " (" << formatSize(meta.get("size").asInt(0)) << ")\n";
@@ -518,10 +521,13 @@ int Cli::cmdPurge(int argc, char** argv) {
 int Cli::cmdCp(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
     if (args.size() < 2) {
-        std::cerr << "cp <uid> <new-name> [new-parent]\n";
+        std::cerr << "cp <uid> <new-name> [--parent <uid>]\n";
         return 1;
     }
-    std::string parent = args.size() > 2 ? args[2] : "";
+    std::string parent = optValue(args, "--parent", "");
+    if (parent.empty() && args.size() > 2) {
+        parent = args[2];
+    }
     Json meta = api_->itemCopy(volume_, args[0], args[1], parent);
     std::cout << "copied to " << meta.get("name").asString()
               << " uid=" << meta.get("uid").asString() << "\n";
@@ -550,10 +556,13 @@ int Cli::cmdMkdir(int argc, char** argv) {
     (void)hasFlag(args, "-l");
     (void)hasFlag(args, "-j");
     if (args.empty()) {
-        std::cerr << "mkdir <name> [parent-uid]\n";
+        std::cerr << "mkdir <name> [--parent <uid>]\n";
         return 1;
     }
-    std::string parent = args.size() > 1 ? args[1] : "0";
+    std::string parent = optValue(args, "--parent", "0");
+    if (parent == "0" && args.size() > 1) {
+        parent = args[1];
+    }
     Json meta = api_->itemMkdir(volume_, args[0], parent);
     std::cout << "folder created, uid=" << meta.get("uid").asString() << "\n";
     return 0;
