@@ -4,11 +4,13 @@
 #include "core/entities/Errors.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -52,6 +54,19 @@ std::string optValue(std::vector<std::string>& args, const std::string& name,
     return dflt;
 }
 
+// Keys whose values are dates (epoch seconds), mirroring SmartValues.cpp
+bool isDateKey(const std::string& key) {
+    static const std::string time = "time";
+    static const std::string date = "date";
+    if (key.size() >= time.size() &&
+        key.compare(key.size() - time.size(), time.size(), time) == 0)
+        return true;
+    if (key.size() >= date.size() &&
+        key.compare(key.size() - date.size(), date.size(), date) == 0)
+        return true;
+    return false;
+}
+
 std::string formatSize(int64_t bytes) {
     char buf[64];
     if (bytes < 1024)
@@ -79,7 +94,17 @@ Json metaPatchFromArgs(const std::vector<std::string>& metaArgs) {
         std::string key = eq == std::string::npos ? kv : kv.substr(0, eq);
         if (eq == std::string::npos) continue;
         std::string value = kv.substr(eq + 1);
-        patch.setPath(key, parseSmartValue(value));
+        // == : verbatim, no smart value parsing (spec 3.2.4)
+        if (!value.empty() && value[0] == '=') {
+            patch.setPath(key, value.substr(1));
+            continue;
+        }
+        // date-typed keys (*time/*date) parse smart dates (mmeta --otime)
+        if (isDateKey(key)) {
+            patch.setPath(key, parseSmartDateValue(value));
+        } else {
+            patch.setPath(key, parseSmartValue(value));
+        }
     }
     return patch;
 }
@@ -94,7 +119,7 @@ void Cli::usage() {
            "commands:\n"
            "  volume create|list|drop|info <name>   manage volumes (metafs)\n"
            "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
-           "  find <term|key:term> [-l|-j]           search (mfind)\n"
+           "  find <term|key:term>... [-l|-j]       search, terms ANDed (mfind)\n"
            "  meta --key=val ... <uid>              set metadata (mmeta)\n"
            "  meta --key ... <uid>                  show key\n"
            "  meta --key= ... <uid>                 remove key\n"
@@ -321,22 +346,39 @@ int Cli::cmdFind(int argc, char** argv) {
     bool json = hasFlag(args, "-j");
     std::string format = optValue(args, "-o");
     if (args.empty()) {
-        std::cerr << "find <term>\n";
+        std::cerr << "find <term|key:term> [term...]\n";
         return 1;
     }
-    std::string term = args[0];
-    // fts special term
-    Json termQuery = termToQuery(term);
-    if (termQuery.contains("fts")) {
-        Json hits = api_->itemFullTextSearch(volume_,
-                                             termQuery.get("fts").asString());
-        printItems(hits, longListing, json, format);
-        return 0;
+    // multiple terms are combined with AND (spec 3.2.2); fts: terms are
+    // intersected with the metadata results
+    std::vector<std::string> ftsTerms;
+    Json query = termsToQuery(args, ftsTerms);
+    if (query.isNull() && ftsTerms.empty()) return 0;
+    Json hits;
+    if (!query.isNull()) {
+        hits = api_->itemFind(volume_, query, "", false, 0, -1);
+    } else {
+        // fts-only search
+        hits = api_->itemFullTextSearch(volume_, ftsTerms[0]);
     }
-    Json hits = api_->itemFind(volume_, termQuery, "", false, 0, -1);
-    if (hits.size() == 0) {
-        // fall back to full text search like upstream mfind does by default
-        Json ftsHits = api_->itemFullTextSearch(volume_, term);
+    if (!ftsTerms.empty()) {
+        // intersect with full text results for each term
+        for (const auto& term : ftsTerms) {
+            Json ftsHits = api_->itemFullTextSearch(volume_, term);
+            std::set<std::string> keep;
+            for (const auto& h : ftsHits.array())
+                keep.insert(h.get("uid").asString());
+            Json kept = Json::makeArray();
+            for (const auto& h : hits.array())
+                if (keep.count(h.get("uid").asString()) > 0) kept.push(h);
+            hits = kept;
+        }
+    } else if (hits.size() == 0 && query.isObject() &&
+               query.contains("name")) {
+        // single bare term, no name match: fall back to full text search
+        // like upstream mfind does by default
+        Json ftsHits =
+            api_->itemFullTextSearch(volume_, query.get("name").asString());
         printItems(ftsHits, longListing, json, format);
         return 0;
     }
