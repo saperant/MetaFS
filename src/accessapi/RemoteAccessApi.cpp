@@ -358,6 +358,19 @@ Json RemoteAccessApi::fsinfo(const std::string& vol) {
     return callChecked("fsinfo", args);
 }
 
+// ---- metadata extraction ----
+
+Json RemoteAccessApi::itemExtract(const std::string& vol, bool all,
+                                  const std::vector<std::string>& uids) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("all", all);
+    Json arr = Json::makeArray();
+    for (const auto& u : uids) arr.push(u);
+    args.set("uids", arr);
+    return callChecked("item.extract", args);
+}
+
 // ---- auth ----
 
 Json RemoteAccessApi::authRegister(const std::string& username,

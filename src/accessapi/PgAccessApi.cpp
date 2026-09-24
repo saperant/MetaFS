@@ -1,5 +1,7 @@
 #include "accessapi/PgAccessApi.hpp"
 
+#include "adapters/extractors/BuiltInExtractors.hpp"
+
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/opensslcrypto/OpenSslCrypto.hpp"
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
@@ -44,6 +46,14 @@ PgAccessApi::PgAccessApi(Options opts) {
     crypto_ = std::make_shared<crypto::OpenSslCrypto>();
 
     access_ = std::make_unique<AccessService>(items_, fts_, storage_, crypto_);
+    auto extraction =
+        std::make_shared<ExtractionService>(items_, storage_);
+    for (auto& ex : extract::makeBuiltInExtractors())
+        extraction->registerExtractor(ex);
+    for (auto& ex : extract::loadCommandExtractors(storageRoot_ +
+                                                   "/extractors.json"))
+        extraction->registerExtractor(ex);
+    access_->setExtractionService(extraction);
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);
@@ -186,6 +196,13 @@ Json PgAccessApi::fsck(const std::string& vol,
 
 Json PgAccessApi::fsinfo(const std::string& vol) {
     return access_->fsinfo(ambientContext(), vol);
+}
+
+// ---- metadata extraction ----
+
+Json PgAccessApi::itemExtract(const std::string& vol, bool all,
+                              const std::vector<std::string>& uids) {
+    return access_->itemExtract(ambientContext(), vol, all, uids);
 }
 
 // ---- auth ----

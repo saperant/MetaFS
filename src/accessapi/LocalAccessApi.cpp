@@ -1,5 +1,6 @@
 #include "accessapi/LocalAccessApi.hpp"
 
+#include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/opensslcrypto/OpenSslCrypto.hpp"
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
@@ -43,6 +44,17 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     crypto_ = std::make_shared<crypto::OpenSslCrypto>();
 
     access_ = std::make_unique<AccessService>(items_, fts_, storage_, crypto_);
+
+    // Metadata extractors: built-in handlers + command plugins from
+    // <root>/extractors.json (spec handbook 9). Runs on every write.
+    auto extraction =
+        std::make_shared<ExtractionService>(items_, storage_);
+    for (auto& ex : extract::makeBuiltInExtractors())
+        extraction->registerExtractor(ex);
+    for (auto& ex : extract::loadCommandExtractors(storageRoot_ +
+                                                   "/extractors.json"))
+        extraction->registerExtractor(ex);
+    access_->setExtractionService(extraction);
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);
@@ -188,6 +200,13 @@ Json LocalAccessApi::fsck(const std::string& vol,
 
 Json LocalAccessApi::fsinfo(const std::string& vol) {
     return access_->fsinfo(ambientContext(), vol);
+}
+
+// ---- metadata extraction ----
+
+Json LocalAccessApi::itemExtract(const std::string& vol, bool all,
+                                 const std::vector<std::string>& uids) {
+    return access_->itemExtract(ambientContext(), vol, all, uids);
 }
 
 // ---- auth ----

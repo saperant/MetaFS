@@ -207,6 +207,15 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
     if (method == "fsck")
         return access_->fsck(ctx, vol, stringArray(args.get("passes")));
     if (method == "fsinfo") return access_->fsinfo(ctx, vol);
+    if (method == "item.extract") {
+        Json uidJson = args.get("uids");
+        std::vector<std::string> uids;
+        if (uidJson.isArray())
+            for (const auto& u : uidJson.array())
+                if (u.isString()) uids.push_back(u.asString());
+        return access_->itemExtract(ctx, vol, args.get("all").asBool(false),
+                                    uids);
+    }
 
     throw Error(Errc::Invalid, "unknown method: " + method);
 }

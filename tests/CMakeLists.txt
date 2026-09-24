@@ -16,3 +16,5 @@ metafs_add_test(test_access test_access.cpp)
 if(TARGET metafs_web)
   target_link_libraries(test_access PRIVATE metafs_web)
 endif()
+
+metafs_add_test(test_extract test_extract.cpp)

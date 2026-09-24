@@ -1,0 +1,529 @@
+#include "adapters/extractors/BuiltInExtractors.hpp"
+
+#include "core/entities/Json.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <set>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+namespace metafs {
+namespace extract {
+namespace {
+
+std::string lower(std::string s) {
+    for (char& c : s)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string trim(const std::string& s) {
+    size_t b = 0;
+    size_t e = s.size();
+    while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+    return s.substr(b, e - b);
+}
+
+std::vector<std::string> splitWords(const std::string& text) {
+    std::vector<std::string> words;
+    std::string cur;
+    for (char c : text) {
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            if (!cur.empty()) {
+                words.push_back(cur);
+                cur.clear();
+            }
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty()) words.push_back(cur);
+    return words;
+}
+
+// Case-insensitive substring search.
+size_t findCI(const std::string& haystack, const std::string& needle,
+              size_t from = 0) {
+    if (needle.empty()) return from;
+    if (haystack.size() < needle.size()) return std::string::npos;
+    std::string h = lower(haystack);
+    std::string n = lower(needle);
+    return h.find(n, from);
+}
+
+// Text statistics shared by the plain-text and html extractors.
+void addTextStats(Json& patch, const std::string& text, const char* prefix) {
+    std::string p = prefix;
+    std::vector<std::string> words = splitWords(text);
+    std::set<std::string> unique;
+    for (auto& w : words) unique.insert(lower(w));
+    int64_t lines = 0;
+    for (char c : text)
+        if (c == '\n') ++lines;
+    if (!text.empty() && text.back() != '\n') ++lines;
+    patch.set(p + "chars", static_cast<double>(text.size()));
+    patch.set(p + "words", static_cast<double>(words.size()));
+    patch.set(p + "unique_words", static_cast<double>(unique.size()));
+    patch.set(p + "lines", static_cast<double>(lines));
+}
+
+class TextExtractor : public Extractor {
+public:
+    std::string name() const override { return "text"; }
+
+    bool applies(const std::string& mime) const override {
+        static const char* kMimes[] = {"text/plain",   "text/markdown",
+                                       "text/csv",     "application/json",
+                                       "text/css",     "text/xml",
+                                       "text/x-python"};
+        for (const char* m : kMimes)
+            if (mime == m) return true;
+        return false;
+    }
+
+    Json extract(const uint8_t* data, size_t size,
+                 const std::string& mime) const override {
+        (void)mime;
+        Json patch = Json::makeObject();
+        std::string text(reinterpret_cast<const char*>(data), size);
+        addTextStats(patch, text, "");
+        return patch;
+    }
+};
+
+class HtmlExtractor : public Extractor {
+public:
+    std::string name() const override { return "html"; }
+
+    bool applies(const std::string& mime) const override {
+        return mime == "text/html" || mime == "application/xhtml+xml";
+    }
+
+    Json extract(const uint8_t* data, size_t size,
+                 const std::string& mime) const override {
+        (void)mime;
+        Json patch = Json::makeObject();
+        std::string raw(reinterpret_cast<const char*>(data), size);
+
+        // <title>...</title>
+        size_t t0 = findCI(raw, "<title");
+        if (t0 != std::string::npos) {
+            size_t gt = raw.find('>', t0);
+            size_t t1 = findCI(raw, "</title", t0);
+            if (gt != std::string::npos && t1 != std::string::npos &&
+                gt + 1 < t1) {
+                patch.set("title", trim(raw.substr(gt + 1, t1 - gt - 1)));
+            }
+        }
+
+        // strip script/style blocks, then tags
+        std::string text = raw;
+        for (const char* block : {"<script", "<style"}) {
+            size_t pos = 0;
+            std::string openTag = block;
+            std::string closeTag = std::string("</") + (block + 1) + ">";
+            while ((pos = findCI(text, openTag, pos)) != std::string::npos) {
+                size_t end = findCI(text, closeTag, pos);
+                if (end == std::string::npos) {
+                    text.erase(pos);
+                    break;
+                }
+                size_t closeGt = text.find('>', end);
+                size_t stop = closeGt == std::string::npos ? end : closeGt + 1;
+                text.erase(pos, stop - pos);
+            }
+        }
+        std::string stripped;
+        bool inTag = false;
+        for (char c : text) {
+            if (c == '<') {
+                inTag = true;
+                stripped.push_back(' ');  // word boundary at the tag
+            } else if (c == '>') {
+                inTag = false;
+            } else if (!inTag) {
+                stripped.push_back(c);
+            }
+        }
+        addTextStats(patch, stripped, "text.");
+
+        // link count (href= occurrences)
+        size_t links = 0;
+        size_t pos = 0;
+        while ((pos = findCI(raw, "href=", pos)) != std::string::npos) {
+            ++links;
+            pos += 5;
+        }
+        patch.set("links", static_cast<double>(links));
+        return patch;
+    }
+};
+
+class ImageExtractor : public Extractor {
+public:
+    std::string name() const override { return "image"; }
+
+    bool applies(const std::string& mime) const override {
+        return mime == "image/jpeg" || mime == "image/png" ||
+               mime == "image/gif";
+    }
+
+    Json extract(const uint8_t* data, size_t size,
+                 const std::string& mime) const override {
+        Json patch = Json::makeObject();
+        int64_t w = 0;
+        int64_t h = 0;
+        if (mime == "image/png" && !pngDims(data, size, w, h)) return patch;
+        if (mime == "image/gif" && !gifDims(data, size, w, h)) return patch;
+        if (mime == "image/jpeg" && !jpegDims(data, size, w, h)) return patch;
+        if (w <= 0 || h <= 0) return patch;
+        patch.set("width", static_cast<double>(w));
+        patch.set("height", static_cast<double>(h));
+        patch.set("megapixels",
+                  (static_cast<double>(w) * static_cast<double>(h)) / 1000000.0);
+        return patch;
+    }
+
+private:
+    static bool pngDims(const uint8_t* d, size_t n, int64_t& w, int64_t& h) {
+        static const uint8_t sig[8] = {0x89, 0x50, 0x4E, 0x47,
+                                       0x0D, 0x0A, 0x1A, 0x0A};
+        if (n < 24 || std::memcmp(d, sig, 8) != 0) return false;
+        w = (int64_t(d[16]) << 24) | (int64_t(d[17]) << 16) |
+            (int64_t(d[18]) << 8) | int64_t(d[19]);
+        h = (int64_t(d[20]) << 24) | (int64_t(d[21]) << 16) |
+            (int64_t(d[22]) << 8) | int64_t(d[23]);
+        return true;
+    }
+
+    static bool gifDims(const uint8_t* d, size_t n, int64_t& w, int64_t& h) {
+        if (n < 10 || std::memcmp(d, "GIF8", 4) != 0) return false;
+        w = int64_t(d[6]) | (int64_t(d[7]) << 8);
+        h = int64_t(d[8]) | (int64_t(d[9]) << 8);
+        return true;
+    }
+
+    static bool jpegDims(const uint8_t* d, size_t n, int64_t& w, int64_t& h) {
+        if (n < 4 || d[0] != 0xFF || d[1] != 0xD8) return false;
+        size_t pos = 2;
+        while (pos + 3 < n) {
+            if (d[pos] != 0xFF) return false;
+            uint8_t marker = d[pos + 1];
+            if (marker == 0xFF) {  // fill bytes
+                ++pos;
+                continue;
+            }
+            if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) ||
+                marker == 0x01) {
+                pos += 2;
+                continue;
+            }
+            if (marker == 0xD9) return false;  // EOI without SOF
+            size_t len = (size_t(d[pos + 2]) << 8) | size_t(d[pos + 3]);
+            if (len < 2 || pos + 2 + len > n) return false;
+            // SOF0..SOF15 except DHT (C4), JPG (C8), DAC (CC)
+            if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 &&
+                marker != 0xC8 && marker != 0xCC) {
+                if (len < 7) return false;
+                h = (int64_t(d[pos + 5]) << 8) | int64_t(d[pos + 6]);
+                w = (int64_t(d[pos + 7]) << 8) | int64_t(d[pos + 8]);
+                return true;
+            }
+            pos += 2 + len;
+        }
+        return false;
+    }
+};
+
+class AudioExtractor : public Extractor {
+public:
+    std::string name() const override { return "audio"; }
+
+    bool applies(const std::string& mime) const override {
+        return mime == "audio/mpeg";
+    }
+
+    Json extract(const uint8_t* data, size_t size,
+                 const std::string& mime) const override {
+        (void)mime;
+        Json patch = Json::makeObject();
+        if (size < 10 || std::memcmp(data, "ID3", 3) != 0) return patch;
+        uint8_t verMajor = data[3];
+        // syncsafe size (28 bits)
+        size_t tagSize = (size_t(data[6]) & 0x7F) << 21 |
+                         (size_t(data[7]) & 0x7F) << 14 |
+                         (size_t(data[8]) & 0x7F) << 7 |
+                         (size_t(data[9]) & 0x7F);
+        size_t bodyEnd = std::min(size, size_t(10) + tagSize);
+        size_t pos = 10;
+        while (pos + 10 <= bodyEnd) {
+            const uint8_t* f = data + pos;
+            if (f[0] == 0x00) break;  // padding
+            char id[5] = {(char)f[0], (char)f[1], (char)f[2], (char)f[3], 0};
+            size_t fsize;
+            if (verMajor >= 4) {  // syncsafe
+                fsize = (size_t(f[4]) & 0x7F) << 21 |
+                        (size_t(f[5]) & 0x7F) << 14 |
+                        (size_t(f[6]) & 0x7F) << 7 | (size_t(f[7]) & 0x7F);
+            } else {  // v2.3: plain big-endian
+                fsize = (size_t(f[4]) << 24) | (size_t(f[5]) << 16) |
+                        (size_t(f[6]) << 8) | size_t(f[7]);
+            }
+            if (fsize == 0 || pos + 10 + fsize > bodyEnd) break;
+            if (id[0] == 'T' && fsize >= 2) {
+                std::string value = id3Text(f + 10, fsize);
+                std::string key;
+                if (std::strcmp(id, "TIT2") == 0) key = "title";
+                else if (std::strcmp(id, "TPE1") == 0) key = "artist";
+                else if (std::strcmp(id, "TALB") == 0) key = "album";
+                else if (std::strcmp(id, "TDRC") == 0 || std::strcmp(id, "TYER") == 0)
+                    key = "year";
+                else if (std::strcmp(id, "TCON") == 0) key = "genre";
+                else if (std::strcmp(id, "TRCK") == 0) key = "track";
+                if (!key.empty() && !value.empty()) patch.set(key, value);
+            }
+            pos += 10 + fsize;
+        }
+        return patch;
+    }
+
+private:
+    static std::string id3Text(const uint8_t* f, size_t n) {
+        if (n < 1) return "";
+        uint8_t enc = f[0];
+        const uint8_t* s = f + 1;
+        size_t len = n - 1;
+        // cut at first null (text frames store one value)
+        size_t term = 0;
+        if (enc == 1 || enc == 2) {  // UTF-16: null is 2 bytes
+            while (term + 1 < len && !(s[term] == 0 && s[term + 1] == 0))
+                term += 2;
+        } else {
+            while (term < len && s[term] != 0) ++term;
+        }
+        len = term;
+        if (enc == 1) {  // UTF-16 with BOM
+            if (len < 2) return "";
+            bool be = !(len >= 3 && s[0] == 0xFF && s[1] == 0xFE);
+            size_t off = (len >= 2 && ((s[0] == 0xFF && s[1] == 0xFE) ||
+                                       (s[0] == 0xFE && s[1] == 0xFF)))
+                             ? 2
+                             : 0;
+            std::string out;
+            for (size_t i = off; i + 1 < len; i += 2) {
+                uint16_t cp = be ? (uint16_t)((s[i] << 8) | s[i + 1])
+                                 : (uint16_t)((s[i + 1] << 8) | s[i]);
+                if (cp == 0) break;
+                if (cp < 0x80)
+                    out.push_back((char)cp);
+                else if (cp < 0x800) {
+                    out.push_back((char)(0xC0 | (cp >> 6)));
+                    out.push_back((char)(0x80 | (cp & 0x3F)));
+                } else {
+                    out.push_back((char)(0xE0 | (cp >> 12)));
+                    out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+                    out.push_back((char)(0x80 | (cp & 0x3F)));
+                }
+            }
+            return out;
+        }
+        if (enc == 2) return "";  // UTF-16BE without BOM: skip (rare)
+        return std::string(reinterpret_cast<const char*>(s), len);
+    }
+};
+
+class PdfExtractor : public Extractor {
+public:
+    std::string name() const override { return "pdf"; }
+
+    bool applies(const std::string& mime) const override {
+        return mime == "application/pdf";
+    }
+
+    Json extract(const uint8_t* data, size_t size,
+                 const std::string& mime) const override {
+        (void)mime;
+        Json patch = Json::makeObject();
+        std::string raw(reinterpret_cast<const char*>(data),
+                        std::min(size, size_t(2 * 1024 * 1024)));
+        if (raw.size() < 5 || raw.compare(0, 5, "%PDF-") != 0) return patch;
+        // heuristic: count "/Type /Page" (and "/Type/Page"), not "/Pages"
+        size_t pages = 0;
+        size_t pos = 0;
+        while ((pos = findCI(raw, "/type", pos)) != std::string::npos) {
+            pos += 5;
+            while (pos < raw.size() &&
+                   (raw[pos] == ' ' || raw[pos] == '\t' || raw[pos] == '\r' ||
+                    raw[pos] == '\n' || raw[pos] == 0x00))
+                ++pos;
+            if (raw.compare(pos, 5, "/Page") == 0) {
+                if (pos + 5 >= raw.size() ||
+                    !(raw[pos + 5] == 's' || raw[pos + 5] == 'S')) {
+                    ++pages;
+                    pos += 5;
+                } else {
+                    pos += 6;
+                }
+            }
+        }
+        if (pages == 0) {
+            // fallback: largest /Count N in the file (page tree nodes)
+            pos = 0;
+            while ((pos = findCI(raw, "/count", pos)) != std::string::npos) {
+                pos += 6;
+                while (pos < raw.size() &&
+                       !(raw[pos] >= '0' && raw[pos] <= '9') &&
+                       raw[pos] != '-')
+                    ++pos;
+                long v = std::strtol(raw.c_str() + pos, nullptr, 10);
+                if (v > static_cast<long>(pages)) pages = static_cast<size_t>(v);
+            }
+        }
+        if (pages == 0) return patch;
+        patch.set("pages", static_cast<double>(pages));
+        return patch;
+    }
+};
+
+// Shell-quote a value for single-quoted embedding in a command line.
+std::string shellQuote(const std::string& v) {
+    std::string out = "'";
+    for (char c : v) {
+        if (c == '\'')
+            out += "'\\''";
+        else
+            out.push_back(c);
+    }
+    out += "'";
+    return out;
+}
+
+}  // namespace
+
+std::shared_ptr<Extractor> makeTextExtractor() {
+    return std::make_shared<TextExtractor>();
+}
+
+std::shared_ptr<Extractor> makeHtmlExtractor() {
+    return std::make_shared<HtmlExtractor>();
+}
+
+std::shared_ptr<Extractor> makeImageExtractor() {
+    return std::make_shared<ImageExtractor>();
+}
+
+std::shared_ptr<Extractor> makeAudioExtractor() {
+    return std::make_shared<AudioExtractor>();
+}
+
+std::shared_ptr<Extractor> makePdfExtractor() {
+    return std::make_shared<PdfExtractor>();
+}
+
+std::vector<std::shared_ptr<Extractor>> makeBuiltInExtractors() {
+    return {makeTextExtractor(), makeHtmlExtractor(), makeImageExtractor(),
+            makeAudioExtractor(), makePdfExtractor()};
+}
+
+CommandExtractor::CommandExtractor(std::string name,
+                                   std::vector<std::string> mimePatterns,
+                                   std::string command)
+    : name_(std::move(name)),
+      mimePatterns_(std::move(mimePatterns)),
+      command_(std::move(command)) {}
+
+std::string CommandExtractor::name() const { return name_; }
+
+bool CommandExtractor::applies(const std::string& mime) const {
+    std::string m = lower(mime);
+    for (const auto& pattern : mimePatterns_) {
+        std::string p = lower(pattern);
+        if (p == "*" || p == m) return true;
+        // wildcard prefix like "image/*"
+        if (p.size() >= 2 && p[p.size() - 1] == '*' &&
+            p.compare(0, p.size() - 1, m, 0, std::min(p.size() - 1, m.size())) == 0 &&
+            m.size() >= p.size() - 1)
+            return true;
+    }
+    return false;
+}
+
+Json CommandExtractor::extract(const uint8_t* data, size_t size,
+                               const std::string& mime) const {
+    // Run the configured command with the content on stdin. stdout is
+    // redirected to a temp file (popen is one-directional). The item's
+    // context (mime) is passed as a single-quoted JSON argument.
+    std::string tmp = "/tmp/metafs-extractor-XXXXXX";
+    std::vector<char> buf(tmp.begin(), tmp.end());
+    buf.push_back('\0');
+    int fd = mkstemp(buf.data());
+    if (fd < 0) return Json();
+    std::string outFile(buf.data());
+    std::string ctx = std::string("{\"mime\":\"") + mime + "\"}";
+    std::string cmd = "(" + command_ + " " + shellQuote(ctx) + ") > " +
+                      outFile + " 2>/dev/null";
+    Json patch;
+    FILE* pipe = popen(cmd.c_str(), "w");
+    if (pipe) {
+        size_t off = 0;
+        while (off < size) {
+            size_t chunk = std::min<size_t>(size - off, 64 * 1024);
+            size_t written = std::fwrite(data + off, 1, chunk, pipe);
+            if (written == 0) break;
+            off += written;
+        }
+        int status = pclose(pipe);
+        if (status == 0) {
+            std::string out;
+            FILE* f = std::fopen(outFile.c_str(), "rb");
+            if (f) {
+                std::vector<char> chunk(64 * 1024);
+                size_t got;
+                while ((got = std::fread(chunk.data(), 1, chunk.size(), f)) > 0)
+                    out.append(chunk.data(), got);
+                std::fclose(f);
+            }
+            Json parsed;
+            if (!out.empty() && Json::parse(out, parsed) && parsed.isObject())
+                patch = parsed;
+        }
+    }
+    ::close(fd);
+    std::remove(outFile.c_str());
+    return patch;
+}
+
+std::vector<std::shared_ptr<Extractor>> loadCommandExtractors(
+    const std::string& configPath) {
+    std::vector<std::shared_ptr<Extractor>> out;
+    Json cfg;
+    try {
+        cfg = Json::parseFile(configPath);
+    } catch (const std::exception&) {
+        return out;  // missing/invalid config = no plugins
+    }
+    if (!cfg.isArray()) return out;
+    for (const auto& entry : cfg.array()) {
+        if (!entry.isObject()) continue;
+        std::string name = entry.get("name").asString("");
+        std::string command = entry.get("command").asString("");
+        Json mimes = entry.get("mime");
+        if (name.empty() || command.empty() || !mimes.isArray()) continue;
+        std::vector<std::string> patterns;
+        for (const auto& m : mimes.array())
+            if (m.isString()) patterns.push_back(m.asString());
+        if (patterns.empty()) continue;
+        out.push_back(std::make_shared<CommandExtractor>(name, patterns,
+                                                          command));
+    }
+    return out;
+}
+
+}  // namespace extract
+}  // namespace metafs

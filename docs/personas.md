@@ -377,6 +377,13 @@ four personas at once.
    hand-tag 40k photos, the student's PDFs are invisible to `fts`, the CAD
    designer's exports are opaque, and the agent can only catalog, not
    understand. This is *the* gap between the vision and the product.
+   **Partially addressed**: an extraction plugin framework now exists —
+   built-in handlers (text stats, HTML, JPEG/PNG/GIF dimensions, MP3
+   ID3v2, heuristic PDF page count) run automatically on every write,
+   external command plugins load from `extractors.json` (e.g. exiftool
+   for full EXIF), and `mfs extract <uid>|--all` re-runs them on demand
+   [now]. Still missing: EXIF date/orientation in the built-in image
+   handler, video, and OCR [gap].
 2. **Web content streaming + write/upload routes** — the web layer is
    read-only today: `GET /{volume}/files/{uid}` returns 501 and there is no
    metadata-write or upload route [now-gap]. Blocks any web UI, any remote
@@ -390,18 +397,22 @@ four personas at once.
 4. **Trigger/plugin system** [spec, programming guide] — enables the
    reactive agent, watch folders, and external indexers without core
    changes. The port/adapter architecture is already shaped for it.
-   Related small fix: wire `parseRelativeDate` into `termToQuery` so
-   `find 'mtime:14dy ago'` works — the parser exists but is unreachable
-   [now-gap, bug].
+   **Landed for extraction**: extractors are plugins (core port +
+   registry + built-in + external commands), triggered on write and on
+   `mfs extract` [now]; generalizing beyond extraction (watch folders,
+   notifiers) remains [spec].
+   Related small fix: ~~wire `parseRelativeDate` into `termToQuery`~~
+   **fixed**: relative and absolute dates now work on any `*time`/
+   `*date` key in `find` and `meta` [now].
 5. **Location: Geonames lookup + `location:` queries** [spec] — flagship
    consumer feature ("photos from Paris"); the query-language plumbing
    (smart values, distances) already exists.
 6. **Recursive tree import/export (`put -r`, sync, or `metafs-rsync` with
    mtime preservation)** [gap] — every bulk persona needs it; today's
    file-by-file `put` makes the hoarder's migration a script-writing
-   exercise. (FUSE `cp -r` works but loses `mtime` semantics.) Also add
-   multi-term AND support to CLI `find` — today only the first term is
-   evaluated, which quietly returns overset results [now-gap, bug].
+   exercise. (FUSE `cp -r` works but loses `mtime` semantics.) ~~Also
+   add multi-term AND support to CLI `find`~~ **fixed**: `find` now
+   ANDs all metadata terms and intersects `fts:` terms [now].
 7. **`marc` archive format** [spec] — the off-volume backup story for the
    hoarder and family NAS; also the migration path between databases.
 8. **First-class version chains** [gap]: `version` is bumped [now] but
@@ -415,15 +426,12 @@ four personas at once.
    topic", "GB per MIME" as one query instead of client-side loops.
 10. **Group/ACL + volume-sharing grants** [spec, security plan §8] —
     family and lab sharing beyond owner/mode bits.
-11. **Smart-date correctness in queries and `meta`** [now-gap, bug]:
-    `parseAbsoluteDate`/`parseRelativeDate` exist but are only reachable
-    for `a..b` range terms where both sides contain a `/`. Consequences:
-    `ctime:2024/04/01` matches nothing (string fallback), `~2024` on a
-    date key becomes ±15% of the *number* 2024, `mtime:2dy ago` matches
-    nothing, and `meta --otime=1848` stores the bare number instead of
-    the mid-1848 timestamp. Wiring the existing parsers into
-    `parseSmartValue`/`termToQuery` (key-typed as date) fixes four
-    personas' examples with zero new machinery.
+11. **Smart-date correctness in queries and `meta`** ~~[now-gap, bug]~~
+    **fixed**: keys ending in `time`/`date` are now typed as dates
+    everywhere — year/month/day values expand to whole-unit windows,
+    `~` gets time-proportional margins, relative dates resolve to
+    points, and `meta --otime=1848` stores the 1848-07-02 timestamp
+    [now].
 12. **FTS beyond plain text** — needs 1; include OCR for scanned tax PDFs
     (the family persona's documents are scans, not digital text) [gap].
 13. **Index coverage/perf**: per-key indexes via SQLite `json_extract` /

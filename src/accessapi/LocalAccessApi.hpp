@@ -71,6 +71,10 @@ public:
               const std::vector<std::string>& passes) override;
     Json fsinfo(const std::string& vol) override;
 
+    // ---- metadata extraction ----
+    Json itemExtract(const std::string& vol, bool all,
+                     const std::vector<std::string>& uids) override;
+
     // ---- auth ----
     Json authRegister(const std::string& username, const std::string& secret,
                      bool admin) override;

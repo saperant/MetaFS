@@ -136,6 +136,7 @@ void Cli::usage() {
            "  mkdir <name> [--parent <uid>]         create folder\n"
            "  fsck [data|metadata|hash]             check volume (mfsck)\n"
            "  fsinfo                                volume info (mfsinfo)\n"
+           "  extract <uid>... | --all              re-run metadata extractors\n"
            "  hist <key> [range] [buckets]          histogram (mfind -H)\n"
            "  login <username>                     authenticate (network)\n"
            "  users                                 list users\n";
@@ -203,6 +204,8 @@ int Cli::run(int argc, char** argv) {
                                           cargs.data());
         if (cmd == "fsinfo") return cmdFsinfo(static_cast<int>(cargs.size()),
                                               cargs.data());
+        if (cmd == "extract") return cmdExtract(static_cast<int>(cargs.size()),
+                                                cargs.data());
         if (cmd == "hist") return cmdHist(static_cast<int>(cargs.size()),
                                          cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
@@ -622,6 +625,28 @@ int Cli::cmdFsinfo(int argc, char** argv) {
     (void)argv;
     Json info = api_->fsinfo(volume_);
     std::cout << info.dumpPretty();
+    return 0;
+}
+
+int Cli::cmdExtract(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    bool all = false;
+    std::vector<std::string> uids;
+    for (const auto& a : args) {
+        if (a == "--all") all = true;
+        else if (a.rfind("--", 0) == 0) {
+            std::cerr << "extract: unknown option " << a << "\n";
+            return 1;
+        } else {
+            uids.push_back(a);
+        }
+    }
+    if (!all && uids.empty()) {
+        std::cerr << "extract <uid>... | --all\n";
+        return 1;
+    }
+    Json report = api_->itemExtract(volume_, all, uids);
+    std::cout << report.dumpPretty();
     return 0;
 }
 

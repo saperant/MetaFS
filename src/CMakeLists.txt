@@ -66,6 +66,15 @@ target_include_directories(metafs_cli PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_cli PUBLIC metafs_core)
 metafs_warnings(metafs_cli)
 
+# Metadata extractors (built-in handlers + external command plugins)
+add_library(metafs_extractors
+  adapters/extractors/BuiltInExtractors.cpp
+  core/usecases/ExtractionService.cpp
+)
+target_include_directories(metafs_extractors PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(metafs_extractors PUBLIC metafs_core)
+metafs_warnings(metafs_extractors)
+
 # Access API implementations (Local, Remote, Server)
 add_library(metafs_accessapi
   accessapi/LocalAccessApi.cpp
@@ -75,7 +84,7 @@ add_library(metafs_accessapi
 target_include_directories(metafs_accessapi PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_accessapi
   PUBLIC metafs_core metafs_sqlitedb metafs_localstorage
-         metafs_opensslcrypto metafs_sqlauth)
+         metafs_opensslcrypto metafs_sqlauth metafs_extractors)
 metafs_warnings(metafs_accessapi)
 
 # PostgreSQL Access API
