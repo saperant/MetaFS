@@ -332,6 +332,202 @@ TEST(term_to_query) {
     CHECK(gt.get("size").get("$gt").asNumber() > 10e6);
 }
 
+// ---- smart dates: relative, absolute, ranges, about (spec 3.2.2 / 3.2.4) --
+
+TEST(smart_values_relative_dates) {
+    double now = static_cast<double>(::time(nullptr));
+    double epoch = 0;
+    CHECK(parseRelativeDate("2hr ago", epoch));
+    CHECK(epoch > now - 7200.0 - 5 && epoch < now - 7200.0 + 5);
+    CHECK(parseRelativeDate("10s ago", epoch));
+    CHECK(epoch > now - 10.0 - 5 && epoch < now - 10.0 + 5);
+    CHECK(parseRelativeDate("3wks ahead", epoch));
+    CHECK(epoch > now + 3.0 * 604800.0 - 5 &&
+          epoch < now + 3.0 * 604800.0 + 5);
+    CHECK(parseRelativeDate("1.5hr ago", epoch));
+    CHECK(epoch > now - 5400.0 - 5 && epoch < now - 5400.0 + 5);
+    CHECK(parseRelativeDate("12yr ago", epoch));
+    CHECK(epoch < now - 11.0 * 365.25 * 86400.0);
+    CHECK(epoch > now - 13.0 * 365.25 * 86400.0);
+    CHECK(!parseRelativeDate("2hr", epoch));
+    CHECK(!parseRelativeDate("ago", epoch));
+    // mmeta path: parseSmartDateValue resolves relative timing to epoch
+    Json jv = parseSmartDateValue("30dy ago");
+    CHECK(jv.isNumber());
+    CHECK(jv.asNumber() < now);
+    CHECK(jv.asNumber() > now - 31.0 * 86400.0);
+}
+
+TEST(smart_values_absolute_dates_full) {
+    double epoch = 0;
+    // bare year -> half year in (2015/07/02)
+    CHECK(parseAbsoluteDate("2015", epoch));
+    CHECK(epoch > 1430000000.0 && epoch < 1440000000.0);
+    // year/month -> half month in (2015/04/15)
+    CHECK(parseAbsoluteDate("2015/04", epoch));
+    std::tm expect{};
+    expect.tm_year = 115;
+    expect.tm_mon = 3;
+    expect.tm_mday = 15;
+    CHECK_EQ(epoch, static_cast<double>(::timegm(&expect)));
+    // full date -> half day in (12:00)
+    CHECK(parseAbsoluteDate("2015/04/10", epoch));
+    expect.tm_mday = 10;
+    expect.tm_hour = 12;
+    CHECK_EQ(epoch, static_cast<double>(::timegm(&expect)));
+    // full timestamp
+    CHECK(parseAbsoluteDate("2015/04/10 14:15:20", epoch));
+    expect.tm_hour = 14;
+    expect.tm_min = 15;
+    expect.tm_sec = 20;
+    CHECK_EQ(epoch, static_cast<double>(::timegm(&expect)));
+    // BC / AD (200AD is year 200, before 1970 -> negative epoch)
+    CHECK(parseAbsoluteDate("50BC", epoch));
+    CHECK(epoch < 0);
+    CHECK(parseAbsoluteDate("200AD", epoch));
+    CHECK(epoch < 0);
+    CHECK(parseAbsoluteDate("2015AD", epoch));
+    CHECK(epoch > 1400000000.0 && epoch < 1500000000.0);
+    // non-dates
+    CHECK(!parseAbsoluteDate("not a date", epoch));
+    CHECK(!parseAbsoluteDate("12345", epoch));
+    // parseSmartDateValue: absolute date wins over generic number parse
+    Json jv = parseSmartDateValue("2015");
+    CHECK(jv.isNumber());
+    CHECK(jv.asNumber() > 1430000000.0);
+}
+
+TEST(term_to_query_date_keys) {
+    // single absolute date on a date key -> whole-unit range, not the bare
+    // number (regression: '2015' used to compare against epoch 2015)
+    Json q = termToQuery("ctime:2015");
+    Json cond = q.get("ctime");
+    CHECK(cond.isObject());
+    CHECK(cond.get("$gte").asNumber() > 1420000000.0);
+    CHECK(cond.get("$lt").asNumber() < 1480000000.0);
+    CHECK_EQ(cond.get("$gte").asNumber(), 1420070400.0);  // 2015/01/01
+    // month precision
+    Json m = termToQuery("mtime:2015/04");
+    CHECK(m.get("mtime").get("$gte").asNumber() <
+          m.get("mtime").get("$lt").asNumber());
+    // relative date on a date key
+    Json r = termToQuery("utime:2hr ago");
+    double now = static_cast<double>(::time(nullptr));
+    CHECK(r.get("utime").get("$gte").asNumber() < now - 7100.0);
+    // about ~date -> meaningful window (spec 3.2.2.3)
+    Json a = termToQuery("ctime:~2014");
+    Json ac = a.get("ctime");
+    CHECK(ac.get("$gte").asNumber() < 1390000000.0);  // 2014/01/01
+    CHECK(ac.get("$lte").asNumber() > 1418000000.0);   // ~2014/12
+    // date range 2014..2015 -> full years
+    Json rr = termToQuery("ctime:2014..2015");
+    Json rc = rr.get("ctime");
+    CHECK_EQ(rc.get("$gte").asNumber(), 1388534400.0);  // 2014/01/01
+    CHECK_EQ(rc.get("$lt").asNumber(), 1451606400.0);    // 2015/01/01
+    // inequality on a date key parses the smart date
+    Json gt = termToQuery("mtime>2015/04");
+    CHECK(gt.get("mtime").get("$gt").asNumber() > 1420000000.0);
+    // non-date keys keep generic semantics: '2015' on 'size' is a number
+    Json n = termToQuery("size:2015");
+    CHECK(n.get("size").isObject() == false);
+    CHECK_EQ(n.get("size").asNumber(), 2015.0);
+    // == verbatim bypasses smart values
+    Json v = termToQuery("ctime==2015");
+    CHECK_EQ(v.get("ctime").asString(), std::string("2015"));
+}
+
+TEST(terms_to_query_multi_term_and) {
+    std::vector<std::string> ftsTerms;
+    Json q = termsToQuery({"mime:image/jpeg", "size>1MB"}, ftsTerms);
+    CHECK(ftsTerms.empty());
+    CHECK(q.isObject());
+    CHECK(q.contains("$and"));
+    CHECK_EQ(q.get("$and").array().size(), size_t(2));
+    // single term stays flat
+    Json one = termsToQuery({"mime:image/jpeg"}, ftsTerms);
+    CHECK(one.isObject());
+    CHECK(!one.contains("$and"));
+    // fts terms are collected separately
+    Json ftsQ = termsToQuery({"fts:sherlock", "mime:text/plain"}, ftsTerms);
+    CHECK_EQ(ftsTerms.size(), size_t(1));
+    CHECK_EQ(ftsTerms[0], std::string("sherlock"));
+    CHECK(ftsQ.isObject());
+    CHECK(!ftsQ.contains("fts"));
+    // fts-only query returns null
+    ftsTerms.clear();
+    Json ftsOnly = termsToQuery({"fts:sherlock"}, ftsTerms);
+    CHECK(ftsOnly.isNull());
+    CHECK_EQ(ftsTerms.size(), size_t(1));
+}
+
+TEST(find_multi_term_and_date_key_query) {
+    Fixture f;
+    f.access->volumeCreate(adminCtx(), "alpha");
+    std::string c1 = "first";
+    std::string c2 = "second file, a bit longer";
+    std::string c3 = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a binary";
+    f.access->itemPut(adminCtx(), "alpha", "0", "a.txt",
+                      reinterpret_cast<const uint8_t*>(c1.data()),
+                      static_cast<int64_t>(c1.size()), "");
+    f.access->itemPut(adminCtx(), "alpha", "0", "two.txt",
+                      reinterpret_cast<const uint8_t*>(c2.data()),
+                      static_cast<int64_t>(c2.size()), "");
+    f.access->itemPut(adminCtx(), "alpha", "0", "img.bin",
+                      reinterpret_cast<const uint8_t*>(c3.data()),
+                      static_cast<int64_t>(c3.size()), "");
+    // two terms ANDed: name + size
+    std::vector<std::string> noFts;
+    Json q = termsToQuery({"name:/^two/", "size>10"}, noFts);
+    Json hits = f.access->itemFind(adminCtx(), "alpha", q, "", false, 0, -1);
+    CHECK_EQ(hits.size(), size_t(1));
+    CHECK_EQ(hits.array()[0].get("name").asString(), std::string("two.txt"));
+    // AND narrows: a term that matches nothing empties the result
+    Json none = termsToQuery({"name:/^two/", "mime:image/jpeg"}, noFts);
+    Json noHits =
+        f.access->itemFind(adminCtx(), "alpha", none, "", false, 0, -1);
+    CHECK_EQ(noHits.size(), size_t(0));
+    // ctime:<current year> as a whole-year window matches recent items
+    // (regression: '2015' used to compare against epoch 2015 and match
+    // nothing)
+    std::tm nowTm{};
+    std::time_t tNow = ::time(nullptr);
+    ::gmtime_r(&tNow, &nowTm);
+    int curYear = nowTm.tm_year + 1900;
+    Json curYearQ = termToQuery("ctime:" + std::to_string(curYear));
+    Json yearHits =
+        f.access->itemFind(adminCtx(), "alpha", curYearQ, "", false, 0, -1);
+    CHECK_EQ(yearHits.size(), size_t(3));
+    // relative-date inequality: 'ctime>2dy ago' = changed within the last
+    // 2 days (spec quickreference: 'mtime<10 days ago')
+    Json recentQ = termToQuery("ctime>2dy ago");
+    Json recentCond = recentQ.get("ctime");
+    CHECK(recentCond.isObject());
+    CHECK(recentCond.get("$gt").isNumber());
+    Json recentHits =
+        f.access->itemFind(adminCtx(), "alpha", recentQ, "", false, 0, -1);
+    CHECK_EQ(recentHits.size(), size_t(3));
+    // equality on a relative date is a point window (about that moment),
+    // so items created now do not match 'ctime:2dy ago'
+    Json pointQ = termToQuery("ctime:2dy ago");
+    CHECK(pointQ.get("ctime").isObject());
+    Json pointHits =
+        f.access->itemFind(adminCtx(), "alpha", pointQ, "", false, 0, -1);
+    CHECK_EQ(pointHits.size(), size_t(0));
+    // mmeta-style date value: --otime=1848 stores an epoch, not 1848
+    std::string uid = hits.array()[0].get("uid").asString();
+    Json patch = Json::makeObject();
+    patch.set("otime", parseSmartDateValue("1848"));
+    f.access->itemMetaSet(adminCtx(), "alpha", uid, patch, {});
+    Json meta = f.access->itemMeta(adminCtx(), "alpha", uid);
+    CHECK(meta.get("otime").asNumber() < 0.0);  // 1848 is before 1970
+    Json oldQ = termToQuery("otime:1848");
+    Json oldHits =
+        f.access->itemFind(adminCtx(), "alpha", oldQ, "", false, 0, -1);
+    CHECK_EQ(oldHits.size(), size_t(1));
+    CHECK_EQ(oldHits.array()[0].get("name").asString(),
+             std::string("two.txt"));
+}
+
 // ---- JWT (web layer) ------------------------------------------------------
 
 TEST(jwt_issue_and_verify) {

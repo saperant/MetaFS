@@ -54,6 +54,21 @@ AccessService::AccessService(std::shared_ptr<db::ItemRepository> items,
                              std::shared_ptr<crypto::CryptoProvider> crypto)
     : items_(std::move(items)), fts_(std::move(fts)),
       storage_(std::move(storage)), crypto_(std::move(crypto)) {}
+
+void AccessService::setExtractionService(
+    std::shared_ptr<ExtractionService> extraction) {
+    extraction_ = std::move(extraction);
+}
+
+Json AccessService::itemExtract(const AuthContext& ctx, const std::string& vol,
+                                bool all, const std::vector<std::string>& uids) {
+    requireVolume(vol);
+    if (!ctx.isAdmin)
+        throw Error(Errc::Permission, "extraction requires admin");
+    if (!extraction_)
+        throw Error(Errc::Invalid, "no extraction service configured");
+    return extraction_->extractVolumeItems(vol, all, uids);
+}
 bool AccessService::validVolumeName(const std::string& name) {
     if (name.empty() || name.size() > 64) return false;
     for (char c : name) {
@@ -258,6 +273,10 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     Item item(meta);
     item.setUid(hash);
     items_->upsertItem(vol, item);
+    // on-write extraction trigger (spec handbook 9): merge extractor
+    // patches into the freshly stored metadata before indexing
+    if (extraction_ && extraction_->extractItem(vol, item) > 0)
+        meta = item.meta();
     indexItemText(vol, item);
     return meta;
 }

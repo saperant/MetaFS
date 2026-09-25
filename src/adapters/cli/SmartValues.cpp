@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <map>
 #include <regex>
@@ -70,6 +71,188 @@ double durationToSeconds(const std::string& unit) {
         return 100 * 365.25 * 86400;
     if (unit == "mil" || unit == "millenia") return 1000 * 365.25 * 86400;
     return -1;
+}
+
+// Keys whose values are dates (epoch seconds) so smart dates apply to them.
+bool dateKey(const std::string& key) {
+    static const std::string time = "time";
+    static const std::string date = "date";
+    if (key.size() >= time.size() &&
+        key.compare(key.size() - time.size(), time.size(), time) == 0)
+        return true;
+    if (key.size() >= date.size() &&
+        key.compare(key.size() - date.size(), date.size(), date) == 0)
+        return true;
+    return false;
+}
+
+// Whole-unit equality window for a date key, per spec 3.2.2.3:
+//   2014       -> 2014/01/01 00:00:00 >= t < 2015/01/01 00:00:00
+//   2014/04    -> all of April 2014
+//   2014/04/20 -> that entire day
+//   full timestamp -> a one-second window
+// Relative timing ("2dy ago") gets the about margin (+/- 15% of the
+// duration), consistent with ~ on numbers.
+bool dateEqualityWindow(const std::string& text, double& lo, double& hi) {
+    std::string s = trim(text);
+    double rel = 0;
+    if (parseRelativeDate(s, rel)) {
+        double secs = static_cast<double>(::time(nullptr)) - rel;
+        double margin = std::fabs(secs) * 0.15;
+        lo = rel - margin;
+        hi = rel + margin;
+        return true;
+    }
+    double mid = 0;
+    if (!parseAbsoluteDate(s, mid)) return false;
+    int slashes = static_cast<int>(
+        std::count(s.begin(), s.end(), '/'));
+    bool hasTime = s.find(':') != std::string::npos;
+    if (hasTime) {
+        lo = mid;
+        hi = mid + 1.0;
+        return true;
+    }
+    std::tm tmv{};
+    std::time_t t = static_cast<std::time_t>(mid);
+    ::gmtime_r(&t, &tmv);
+    std::tm beg = tmv;
+    std::tm end = tmv;
+    if (slashes == 0) {
+        beg.tm_mon = 0;
+        beg.tm_mday = 1;
+        beg.tm_hour = 0;
+        beg.tm_min = 0;
+        beg.tm_sec = 0;
+        end = beg;
+        end.tm_year += 1;
+    } else if (slashes == 1) {
+        beg.tm_mday = 1;
+        beg.tm_hour = 0;
+        beg.tm_min = 0;
+        beg.tm_sec = 0;
+        end = beg;
+        end.tm_mon += 1;
+    } else {
+        beg.tm_hour = 0;
+        beg.tm_min = 0;
+        beg.tm_sec = 0;
+        end = beg;
+        end.tm_mday += 1;
+    }
+    lo = static_cast<double>(::timegm(&beg));
+    hi = static_cast<double>(::timegm(&end));
+    return true;
+}
+
+// Meaningful "about" window for a date key, per spec 3.2.2.3:
+//   ~2014       -> all of 2014 (half-year midpoint, +/- 12 months)
+//   ~2014/04    -> 2014/04/15 +/- 30 days
+//   ~2014/04/20 -> 2014/04/20 12:00 +/- 24 hours
+// Relative timing (~2dy ago) gets the 15% margin.
+// The midpoint convention (half year/month/day in) matches the mmeta
+// completion rules (spec 3.2.4).
+bool dateAboutWindow(const std::string& text, double& lo, double& hi) {
+    std::string s = trim(text);
+    double rel = 0;
+    if (parseRelativeDate(s, rel)) {
+        double secs = static_cast<double>(::time(nullptr)) - rel;
+        double margin = std::fabs(secs) * 0.15;
+        lo = rel - margin;
+        hi = rel + margin;
+        return true;
+    }
+    double mid = 0;
+    if (!parseAbsoluteDate(s, mid)) return false;
+    int slashes = static_cast<int>(
+        std::count(s.begin(), s.end(), '/'));
+    bool hasTime = s.find(':') != std::string::npos;
+    if (hasTime) {
+        bool hasSeconds =
+            std::count(s.begin(), s.end(), ':') >= 2;
+        double margin = hasSeconds ? 60.0 : 3600.0;
+        lo = mid - margin;
+        hi = mid + margin;
+        return true;
+    }
+    if (slashes == 0) {
+        std::tm tmv{};
+        std::time_t t = static_cast<std::time_t>(mid);
+        ::gmtime_r(&t, &tmv);
+        std::tm beg = tmv;
+        beg.tm_mon = 0;
+        beg.tm_mday = 1;
+        beg.tm_hour = 0;
+        beg.tm_min = 0;
+        beg.tm_sec = 0;
+        std::tm end = beg;
+        end.tm_year += 1;
+        lo = static_cast<double>(::timegm(&beg));
+        hi = static_cast<double>(::timegm(&end));
+        return true;
+    }
+    if (slashes == 1) {
+        lo = mid - 30.0 * 86400.0;  // half month in: +/- 30 days
+        hi = mid + 30.0 * 86400.0;
+        return true;
+    }
+    lo = mid - 24.0 * 3600.0;  // half day in: +/- 24 hours
+    hi = mid + 24.0 * 3600.0;
+    return true;
+}
+
+// Whole-unit range for absolute dates, per spec 3.2.2.3:
+//   2014..2015 -> 2014/01/01 00:00:00 >= t < 2015/01/01 00:00:00
+// Both sides must parse as absolute dates; used only for date keys, so
+// numeric epoch ranges (1400000000..1500000000) still fall through to the
+// generic range (parseAbsoluteDate rejects them by digit count).
+bool dateRange(const std::string& a, const std::string& b, double& lo,
+               double& hi) {
+    std::string sa = trim(a);
+    int slashesA =
+        static_cast<int>(std::count(sa.begin(), sa.end(), '/'));
+    double midA = 0;
+    if (!parseAbsoluteDate(a, midA)) return false;
+    std::tm tmv{};
+    std::time_t ta = static_cast<std::time_t>(midA);
+    ::gmtime_r(&ta, &tmv);
+    std::tm beg = tmv;
+    if (slashesA == 0) beg.tm_mon = 0;
+    beg.tm_mday = 1;
+    beg.tm_hour = 0;
+    beg.tm_min = 0;
+    beg.tm_sec = 0;
+    lo = static_cast<double>(::timegm(&beg));
+    std::string sb = trim(b);
+    int slashesB =
+        static_cast<int>(std::count(sb.begin(), sb.end(), '/'));
+    double midB = 0;
+    if (!parseAbsoluteDate(b, midB)) return false;
+    std::tm tmb{};
+    std::time_t tbb = static_cast<std::time_t>(midB);
+    ::gmtime_r(&tbb, &tmb);
+    std::tm end = tmb;
+    if (slashesB == 0) {
+        end.tm_year += 1;
+        end.tm_mon = 0;
+        end.tm_mday = 1;
+        end.tm_hour = 0;
+        end.tm_min = 0;
+        end.tm_sec = 0;
+    } else if (slashesB == 1) {
+        end.tm_mon += 1;
+        end.tm_mday = 1;
+        end.tm_hour = 0;
+        end.tm_min = 0;
+        end.tm_sec = 0;
+    } else {
+        end.tm_mday += 1;
+        end.tm_hour = 0;
+        end.tm_min = 0;
+        end.tm_sec = 0;
+    }
+    hi = static_cast<double>(::timegm(&end));
+    return true;
 }
 
 } // namespace
@@ -172,11 +355,14 @@ bool parseAbsoluteDate(const std::string& text, double& epochOut) {
         tmv.tm_year = static_cast<int>(year) - 1900;
         tmv.tm_mon = 6;
         tmv.tm_mday = 2;
+        tmv.tm_hour = 0;
+        tmv.tm_min = 0;
+        tmv.tm_sec = 0;
         tmv.tm_isdst = 0;
         epochOut = static_cast<double>(::timegm(&tmv));
         return true;
     }
-    // YYYY[; /M[; /D[ HH:MM[:SS]]]] with completion to mid-points
+    // YYYY[ /M[ /D[ HH:MM[:SS]]]] with completion to mid-points
     std::vector<std::string> parts;
     std::string cur;
     for (char c : s) {
@@ -223,6 +409,18 @@ bool parseAbsoluteDate(const std::string& text, double& epochOut) {
     tmv.tm_isdst = 0;
     epochOut = static_cast<double>(::timegm(&tmv));
     return true;
+}
+
+// A smart value on a date-typed key: parses absolute dates, relative timing
+// ("2dy ago"), and falls back to the generic smart value otherwise. This is
+// what mmeta uses for --otime=2015 and what termToQuery uses for ctime:2015.
+Json parseSmartDateValue(const std::string& text) {
+    std::string s = trim(text);
+    if (s.empty()) return Json();
+    double epoch = 0;
+    if (parseAbsoluteDate(s, epoch)) return Json(epoch);
+    if (parseRelativeDate(s, epoch)) return Json(epoch);
+    return parseSmartValue(s);
 }
 
 Json parseSmartValue(const std::string& text) {
@@ -272,24 +470,20 @@ std::string formatEpoch(double epoch) {
 
 Json smartExpressionQuery(const std::string& key, const std::string& expr) {
     std::string s = trim(expr);
+    bool isDateKey = dateKey(key);
     // range a..b
     auto pos = s.find("..");
     if (pos != std::string::npos) {
         std::string a = trim(s.substr(0, pos));
         std::string b = trim(s.substr(pos + 2));
         Json cond = Json::makeObject();
-        double va = 0, vb = 0;
-        // dates in ranges must contain a date separator (YYYY/MM...) so
-        // plain numbers like 1000..2000 are numeric ranges
-        bool looksDate = (a.find('/') != std::string::npos) &&
-                         (b.find('/') != std::string::npos);
-        if (looksDate && parseAbsoluteDate(a, va) &&
-            parseAbsoluteDate(b, vb)) {
-            cond.set("$gte", va);
-            cond.set("$lte", vb);
+        double lo = 0, hi = 0;
+        if (isDateKey && dateRange(a, b, lo, hi)) {
+            cond.set("$gte", lo);
+            cond.set("$lt", hi);
         } else {
-            Json ja = parseSmartValue(a);
-            Json jb = parseSmartValue(b);
+            Json ja = isDateKey ? parseSmartDateValue(a) : parseSmartValue(a);
+            Json jb = isDateKey ? parseSmartDateValue(b) : parseSmartValue(b);
             if (ja.isNumber()) cond.set("$gte", ja);
             if (jb.isNumber()) cond.set("$lte", jb);
         }
@@ -297,9 +491,18 @@ Json smartExpressionQuery(const std::string& key, const std::string& expr) {
         q.set(key, cond);
         return q;
     }
-    // about ~x: +/- 15% (numerical), or "around a date" -> $gte/$lte window
+    // about ~x: +/- 15% (numerical), or "around a date" -> window per spec
     if (!s.empty() && s[0] == '~') {
         std::string x = trim(s.substr(1));
+        double lo = 0, hi = 0;
+        if (isDateKey && dateAboutWindow(x, lo, hi)) {
+            Json cond = Json::makeObject();
+            cond.set("$gte", lo);
+            cond.set("$lte", hi);
+            Json q = Json::makeObject();
+            q.set(key, cond);
+            return q;
+        }
         Json jv = parseSmartValue(x);
         if (jv.isNumber()) {
             double v = jv.asNumber();
@@ -312,8 +515,21 @@ Json smartExpressionQuery(const std::string& key, const std::string& expr) {
             return q;
         }
     }
+    // equality on a date key: whole-unit window (2015 -> all of 2015) or
+    // the about margin for relative timing
+    if (isDateKey) {
+        double lo = 0, hi = 0;
+        if (dateEqualityWindow(s, lo, hi)) {
+            Json cond = Json::makeObject();
+            cond.set("$gte", lo);
+            cond.set("$lt", hi);
+            Json q = Json::makeObject();
+            q.set(key, cond);
+            return q;
+        }
+    }
     Json q = Json::makeObject();
-    q.set(key, parseSmartValue(s));
+    q.set(key, isDateKey ? parseSmartDateValue(s) : parseSmartValue(s));
     return q;
 }
 
@@ -340,14 +556,19 @@ Json termToQuery(const std::string& term) {
         rest[1] == '=') {
         Json q = Json::makeObject();
         Json cond = Json::makeObject();
-        cond.set("$gte", parseSmartValue(rest.substr(2)));
+        cond.set("$gte",
+                 dateKey(key) ? parseSmartDateValue(rest.substr(2))
+                              : parseSmartValue(rest.substr(2)));
         q.set(key, cond);
         return q;
     }
-    if (!rest.empty() && rest[0] == '<' && rest.size() > 1 && rest[1] == '=') {
+    if (!rest.empty() && rest[0] == '<' && rest.size() > 1 &&
+        rest[1] == '=') {
         Json q = Json::makeObject();
         Json cond = Json::makeObject();
-        cond.set("$lte", parseSmartValue(rest.substr(2)));
+        cond.set("$lte",
+                 dateKey(key) ? parseSmartDateValue(rest.substr(2))
+                              : parseSmartValue(rest.substr(2)));
         q.set(key, cond);
         return q;
     }
@@ -355,7 +576,9 @@ Json termToQuery(const std::string& term) {
         Json q = Json::makeObject();
         Json cond = Json::makeObject();
         if (rest.size() > 1 && rest[1] == '=') {
-            cond.set("$ne", parseSmartValue(rest.substr(2)));
+            cond.set("$ne",
+                     dateKey(key) ? parseSmartDateValue(rest.substr(2))
+                                  : parseSmartValue(rest.substr(2)));
         }
         q.set(key, cond);
         return q;
@@ -363,14 +586,18 @@ Json termToQuery(const std::string& term) {
     if (!rest.empty() && rest[0] == '>') {
         Json q = Json::makeObject();
         Json cond = Json::makeObject();
-        cond.set("$gt", parseSmartValue(rest.substr(1)));
+        cond.set("$gt",
+                 dateKey(key) ? parseSmartDateValue(rest.substr(1))
+                              : parseSmartValue(rest.substr(1)));
         q.set(key, cond);
         return q;
     }
     if (!rest.empty() && rest[0] == '<') {
         Json q = Json::makeObject();
         Json cond = Json::makeObject();
-        cond.set("$lt", parseSmartValue(rest.substr(1)));
+        cond.set("$lt",
+                 dateKey(key) ? parseSmartDateValue(rest.substr(1))
+                              : parseSmartValue(rest.substr(1)));
         q.set(key, cond);
         return q;
     }
@@ -407,6 +634,27 @@ Json termToQuery(const std::string& term) {
     }
     // range / about / smart value
     return smartExpressionQuery(key, rest);
+}
+
+// Combine several mfind-style terms into one AND query. "fts:<word>" terms
+// are collected separately (the caller intersects fts results with the
+// metadata query). Bare terms are name searches.
+Json termsToQuery(const std::vector<std::string>& terms,
+                  std::vector<std::string>& ftsTerms) {
+    Json andArr = Json::makeArray();
+    for (const auto& term : terms) {
+        Json q = termToQuery(term);
+        if (q.contains("fts")) {
+            ftsTerms.push_back(q.get("fts").asString());
+            continue;
+        }
+        andArr.push(q);
+    }
+    if (andArr.size() == 0) return Json();
+    if (andArr.size() == 1) return andArr.array()[0];
+    Json out = Json::makeObject();
+    out.set("$and", andArr);
+    return out;
 }
 
 } // namespace metafs

@@ -66,6 +66,12 @@ public:
                       const std::vector<std::string>& passes) = 0;
     virtual Json fsinfo(const std::string& vol) = 0;
 
+    // ---- metadata extraction ----
+    // Manual re-extraction of specific items (by uid) or the whole volume
+    // (all=true). Returns a report {"extracted", "keys_updated", "errors"}.
+    virtual Json itemExtract(const std::string& vol, bool all,
+                             const std::vector<std::string>& uids) = 0;
+
     // ---- auth (network mode; local mode uses ambient context) ----
     virtual Json authRegister(const std::string& username,
                               const std::string& secret, bool admin) = 0;

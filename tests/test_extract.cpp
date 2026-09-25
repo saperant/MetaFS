@@ -1,0 +1,374 @@
+#include "TestMain.hpp"
+
+#include "accessapi/LocalAccessApi.hpp"
+#include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/localstorage/LocalStorage.hpp"
+#include "adapters/sqlitedb/SqliteDatabase.hpp"
+#include "core/entities/Item.hpp"
+#include "core/usecases/AccessService.hpp"
+#include "core/usecases/ExtractionService.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <sys/stat.h>
+#include <vector>
+
+using namespace metafs;
+
+namespace {
+
+std::string mkTempDir() {
+    std::vector<char> buf{'/', 't', 'm', 'p', '/', 'm', 'e', 't', 'a', 'f',
+                          's', '-', 'e', 'x', 't', 'r', 'a', 'c', 't', 'X',
+                          'X', 'X', 'X', 'X', 'X', '\0'};
+    char* dir = ::mkdtemp(buf.data());
+    return std::string(dir);
+}
+
+AuthContext adminCtx() {
+    AuthContext ctx;
+    ctx.username = "admin";
+    ctx.isAdmin = true;
+    return ctx;
+}
+
+struct Fixture {
+    std::string root;
+    std::shared_ptr<db::SqliteDatabase> sqlite;
+    std::shared_ptr<storage::LocalStorage> storage;
+    std::shared_ptr<AccessService> access;
+    std::shared_ptr<ExtractionService> extraction;
+    Fixture() : root(mkTempDir()) {
+        sqlite = std::make_shared<db::SqliteDatabase>(root + "/test.db");
+        storage = std::make_shared<storage::LocalStorage>(root + "/store");
+        access = std::make_shared<AccessService>(sqlite, sqlite, storage);
+        extraction = std::make_shared<ExtractionService>(sqlite, storage);
+        for (auto& ex : extract::makeBuiltInExtractors())
+            extraction->registerExtractor(ex);
+        access->setExtractionService(extraction);
+        access->volumeCreate(adminCtx(), "v");
+    }
+    Json put(const std::string& name, const std::vector<uint8_t>& data,
+             const std::string& mime) {
+        return access->itemPut(adminCtx(), "v", "0", name, data.data(),
+                               static_cast<int64_t>(data.size()), mime);
+    }
+};
+
+std::vector<uint8_t> pngBytes(int width, int height) {
+    std::vector<uint8_t> d{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                           // IHDR length + type
+                           0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R'};
+    auto be32 = [&](int v) {
+        d.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+        d.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+        d.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        d.push_back(static_cast<uint8_t>(v & 0xFF));
+    };
+    be32(width);
+    be32(height);
+    d.push_back(8);   // bit depth
+    d.push_back(6);   // color type
+    d.push_back(0);   // compression
+    d.push_back(0);   // filter
+    d.push_back(0);   // interlace
+    return d;
+}
+
+std::vector<uint8_t> gifBytes(int width, int height) {
+    return {'G', 'I', 'F', '8', '9', 'a',
+            static_cast<uint8_t>(width & 0xFF),
+            static_cast<uint8_t>((width >> 8) & 0xFF),
+            static_cast<uint8_t>(height & 0xFF),
+            static_cast<uint8_t>((height >> 8) & 0xFF)};
+}
+
+std::vector<uint8_t> jpegBytes(int width, int height) {
+    std::vector<uint8_t> d{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x07, 'J', 'F',
+                           'I', 'F', 0x00};
+    d.push_back(0xFF);
+    d.push_back(0xC0);        // SOF0
+    d.push_back(0x00);
+    d.push_back(0x0B);        // length 11 (8 + 3 * 1 component)
+    d.push_back(0x08);        // precision
+    d.push_back(static_cast<uint8_t>((height >> 8) & 0xFF));
+    d.push_back(static_cast<uint8_t>(height & 0xFF));
+    d.push_back(static_cast<uint8_t>((width >> 8) & 0xFF));
+    d.push_back(static_cast<uint8_t>(width & 0xFF));
+    d.push_back(0x01);        // components
+    d.push_back(0x01); d.push_back(0x11); d.push_back(0x00);
+    d.push_back(0xFF);
+    d.push_back(0xD9);        // EOI
+    return d;
+}
+
+std::vector<uint8_t> id3Bytes(const std::string& title,
+                              const std::string& artist,
+                              const std::string& album) {
+    std::vector<uint8_t> d{'I', 'D', '3', 0x03, 0x00, 0x00,
+                           0x00, 0x00, 0x00, 0x00};
+    auto frame = [&](const char* id, const std::string& value) {
+        for (int i = 0; i < 4; ++i) d.push_back(static_cast<uint8_t>(id[i]));
+        uint32_t len = static_cast<uint32_t>(value.size() + 1);
+        d.push_back(static_cast<uint8_t>((len >> 24) & 0xFF));
+        d.push_back(static_cast<uint8_t>((len >> 16) & 0xFF));
+        d.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+        d.push_back(static_cast<uint8_t>(len & 0xFF));
+        d.push_back(0x00); d.push_back(0x00);  // flags
+        d.push_back(0x00);                     // encoding: ISO-8859-1
+        for (char c : value) d.push_back(static_cast<uint8_t>(c));
+    };
+    frame("TIT2", title);
+    frame("TPE1", artist);
+    frame("TALB", album);
+    // syncsafe total size (bytes after the 10-byte header)
+    uint32_t total = static_cast<uint32_t>(d.size() - 6);
+    uint32_t ss = ((total & 0x7F) << 0) | (((total >> 7) & 0x7F) << 8) |
+                  (((total >> 14) & 0x7F) << 16) | (((total >> 21) & 0x7F) << 24);
+    d[6] = static_cast<uint8_t>((ss >> 24) & 0xFF);
+    d[7] = static_cast<uint8_t>((ss >> 16) & 0xFF);
+    d[8] = static_cast<uint8_t>((ss >> 8) & 0xFF);
+    d[9] = static_cast<uint8_t>(ss & 0xFF);
+    return d;
+}
+
+std::vector<uint8_t> pdfBytes(int pages) {
+    std::string body = "%PDF-1.4\n";
+    for (int i = 0; i < pages; ++i)
+        body += "<< /Type /Page /MediaBox [0 0 612 792] >>\n";
+    body += "<< /Type /Pages /Count " + std::to_string(pages) + " >>\n";
+    return std::vector<uint8_t>(body.begin(), body.end());
+}
+
+}  // namespace
+
+TEST(extractor_text_stats) {
+    auto ex = extract::makeTextExtractor();
+    CHECK(ex->applies("text/plain"));
+    CHECK(ex->applies("application/json"));
+    CHECK(!ex->applies("image/png"));
+    std::string text = "hello world\nhello again";
+    Json patch = ex->extract(
+        reinterpret_cast<const uint8_t*>(text.data()), text.size(),
+        "text/plain");
+    CHECK(patch.isObject());
+    CHECK_EQ(patch.get("words").asInt(0), int64_t(4));
+    CHECK_EQ(patch.get("unique_words").asInt(0), int64_t(3));
+    CHECK_EQ(patch.get("chars").asInt(0), int64_t(23));
+    CHECK_EQ(patch.get("lines").asInt(0), int64_t(2));
+}
+
+TEST(extractor_html_title_and_links) {
+    auto ex = extract::makeHtmlExtractor();
+    CHECK(ex->applies("text/html"));
+    std::string html =
+        "<html><head><title>My Page</title>"
+        "<style>body{color:red}</style></head>"
+        "<body><a href=\"a.html\">one</a> <a href='b.html'>two</a>"
+        "<script>var x = 'ignored words';</script></body></html>";
+    Json patch = ex->extract(
+        reinterpret_cast<const uint8_t*>(html.data()), html.size(),
+        "text/html");
+    CHECK_EQ(patch.get("title").asString(""), std::string("My Page"));
+    CHECK_EQ(patch.get("links").asInt(0), int64_t(2));
+    // script/style content must not count as text
+    CHECK_EQ(patch.get("text.words").asInt(0), int64_t(4));
+}
+
+TEST(extractor_image_dimensions) {
+    auto ex = extract::makeImageExtractor();
+    CHECK(ex->applies("image/png"));
+    CHECK(ex->applies("image/jpeg"));
+    CHECK(ex->applies("image/gif"));
+    CHECK(!ex->applies("image/webp"));
+
+    Json png = ex->extract(pngBytes(640, 480).data(), 26, "image/png");
+    CHECK_EQ(png.get("width").asInt(0), int64_t(640));
+    CHECK_EQ(png.get("height").asInt(0), int64_t(480));
+
+    std::vector<uint8_t> gif = gifBytes(320, 200);
+    Json g = ex->extract(gif.data(), gif.size(), "image/gif");
+    CHECK_EQ(g.get("width").asInt(0), int64_t(320));
+    CHECK_EQ(g.get("height").asInt(0), int64_t(200));
+
+    std::vector<uint8_t> jpg = jpegBytes(1920, 1080);
+    Json j = ex->extract(jpg.data(), jpg.size(), "image/jpeg");
+    CHECK_EQ(j.get("width").asInt(0), int64_t(1920));
+    CHECK_EQ(j.get("height").asInt(0), int64_t(1080));
+
+    // truncated / invalid content yields an empty patch, no throw
+    std::vector<uint8_t> junk{0x00, 0x01, 0x02};
+    Json bad = ex->extract(junk.data(), junk.size(), "image/png");
+    CHECK(bad.isObject());
+    CHECK_EQ(bad.size(), size_t(0));
+}
+
+TEST(extractor_mp3_id3_tags) {
+    auto ex = extract::makeAudioExtractor();
+    CHECK(ex->applies("audio/mpeg"));
+    CHECK(!ex->applies("audio/ogg"));
+    std::vector<uint8_t> mp3 = id3Bytes("Song Title", "The Artist", "Album X");
+    Json patch = ex->extract(mp3.data(), mp3.size(), "audio/mpeg");
+    CHECK_EQ(patch.get("title").asString(""), std::string("Song Title"));
+    CHECK_EQ(patch.get("artist").asString(""), std::string("The Artist"));
+    CHECK_EQ(patch.get("album").asString(""), std::string("Album X"));
+
+    // no ID3 tag: empty patch
+    std::vector<uint8_t> raw{0xFF, 0xFB, 0x90, 0x00};
+    Json none = ex->extract(raw.data(), raw.size(), "audio/mpeg");
+    CHECK_EQ(none.size(), size_t(0));
+}
+
+TEST(extractor_pdf_page_count) {
+    auto ex = extract::makePdfExtractor();
+    CHECK(ex->applies("application/pdf"));
+    CHECK(!ex->applies("application/epub+zip"));
+    std::vector<uint8_t> pdf = pdfBytes(3);
+    Json patch = ex->extract(pdf.data(), pdf.size(), "application/pdf");
+    CHECK_EQ(patch.get("pages").asInt(0), int64_t(3));
+
+    // /Count fallback when no inline /Page objects
+    std::string only =
+        "%PDF-1.4\n<< /Type /Pages /Count 7 /Kids [] >>\n%%EOF";
+    Json f = ex->extract(reinterpret_cast<const uint8_t*>(only.data()),
+                         only.size(), "application/pdf");
+    CHECK_EQ(f.get("pages").asInt(0), int64_t(7));
+
+    // not a PDF: empty patch
+    std::string junk = "hello world";
+    Json bad = ex->extract(reinterpret_cast<const uint8_t*>(junk.data()),
+                           junk.size(), "application/pdf");
+    CHECK_EQ(bad.size(), size_t(0));
+}
+
+TEST(extraction_service_namespace_merge) {
+    Fixture f;
+    Json meta = f.put("note.txt",
+                      std::vector<uint8_t>{'h', 'i', ' ', 'y', 'o', 'u'},
+                      "text/plain");
+    // text extractor wrote under its namespace and set extracted=true
+    CHECK_EQ(meta.get("extracted").asBool(false), true);
+    CHECK_EQ(meta.getPath("text.words").asInt(0), int64_t(2));
+
+    // manually set metadata survives re-extraction (not in text.* ns)
+    Json cur = f.access->itemMeta(adminCtx(), "v", meta.get("uid").asString());
+    Json patch = Json::makeObject();
+    patch.set("mynote", "keep me");
+    (void)f.access->itemMetaSet(adminCtx(), "v", meta.get("uid").asString(),
+                                patch, {});
+
+    Json report = f.access->itemExtract(adminCtx(), "v", false,
+                                        {meta.get("uid").asString()});
+    CHECK_EQ(report.get("extracted").asInt(-1), int64_t(0));
+    Json after = f.access->itemMeta(adminCtx(), "v", meta.get("uid").asString());
+    CHECK_EQ(after.get("mynote").asString(""), std::string("keep me"));
+    CHECK_EQ(after.getPath("text.words").asInt(0), int64_t(2));
+}
+
+TEST(extraction_on_write_trigger_and_manual) {
+    Fixture f;
+    // on-write: image dims merged into the fresh metadata
+    std::vector<uint8_t> img = pngBytes(800, 600);
+    Json meta = f.put("photo.png", img, "image/png");
+    CHECK_EQ(meta.getPath("image.width").asInt(0), int64_t(800));
+    CHECK_EQ(meta.getPath("image.height").asInt(0), int64_t(600));
+    CHECK_EQ(meta.get("extracted").asBool(false), true);
+
+    // no extractor applies -> no extracted flag
+    Json other = f.put("blob.bin", std::vector<uint8_t>{1, 2, 3},
+                       "application/octet-stream");
+    CHECK(!other.contains("extracted"));
+
+    // manual: --all report
+    Json report = f.access->itemExtract(adminCtx(), "v", true, {});
+    CHECK(report.isObject());
+    CHECK(report.get("extracted").isNumber());
+    CHECK(report.get("keys_updated").isNumber());
+
+    // manual: by uid, unknown uid reported as error
+    Json bad = f.access->itemExtract(adminCtx(), "v", false, {"nonexistent"});
+    CHECK(bad.contains("errors"));
+    CHECK_EQ(bad.get("errors").size(), size_t(1));
+}
+
+TEST(extractor_command_plugin) {
+    // a shell "handler" reading stdin, emitting a JSON patch
+    std::string dir = mkTempDir();
+    std::string script = dir + "/count.sh";
+    FILE* s = fopen(script.c_str(), "wb");
+    std::fputs("#!/bin/sh\n"
+               "cat > /dev/null\n"
+               "echo '{\"bytes_read\": 123, \"tool\": \"count\"}'\n",
+               s);
+    std::fclose(s);
+    chmod(script.c_str(), 0755);
+
+    extract::CommandExtractor ex("count", {"image/*"}, "sh " + script);
+    CHECK_EQ(ex.name(), std::string("count"));
+    CHECK(ex.applies("image/png"));
+    CHECK(ex.applies("image/jpeg"));
+    CHECK(!ex.applies("text/plain"));
+    std::vector<uint8_t> data{0x89, 0x50, 0x4E, 0x47};
+    Json patch = ex.extract(data.data(), data.size(), "image/png");
+    CHECK_EQ(patch.get("bytes_read").asInt(0), int64_t(123));
+    CHECK_EQ(patch.get("tool").asString(""), std::string("count"));
+}
+
+TEST(extractor_command_plugin_config_load) {
+    std::string dir = mkTempDir();
+    std::string cfg = dir + "/extractors.json";
+    FILE* s = fopen(cfg.c_str(), "wb");
+    std::fputs("[{\"name\":\"exiftool\",\"mime\":[\"image/*\"],"
+               "\"command\":\"exiftool -j -\"},"
+               "{\"name\":\"broken\",\"mime\":\"image/*\",\"command\":\"x\"},"
+               "{\"name\":\"nomime\",\"command\":\"x\"}]",
+               s);
+    std::fclose(s);
+    auto list = extract::loadCommandExtractors(cfg);
+    CHECK_EQ(list.size(), size_t(1));
+    CHECK_EQ(list[0]->name(), std::string("exiftool"));
+    CHECK(list[0]->applies("image/tiff"));
+
+    // missing config -> no plugins
+    auto none = extract::loadCommandExtractors(dir + "/missing.json");
+    CHECK_EQ(none.size(), size_t(0));
+}
+
+TEST(extraction_plugin_end_to_end) {
+    // LocalAccessApi wires built-ins + config plugins; on-write runs them
+    std::string dir = mkTempDir();
+    std::string script = dir + "/shout.sh";
+    FILE* s = fopen(script.c_str(), "wb");
+    std::fputs("#!/bin/sh\n"
+               "cat > /dev/null\n"
+               "echo '{\"shouted\": true}'\n",
+               s);
+    std::fclose(s);
+    chmod(script.c_str(), 0755);
+
+    std::string root = dir + "/root";
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    LocalAccessApi api(opts);
+
+    FILE* c = fopen((root + "/extractors.json").c_str(), "wb");
+    std::fputs(("[{\"name\":\"shout\",\"mime\":[\"text/plain\"],"
+                "\"command\":\"sh " +
+                script + "\"}]")
+                   .c_str(),
+               c);
+    std::fclose(c);
+
+    // re-instantiate so the config is picked up
+    LocalAccessApi api2(opts);
+    api2.volumeCreate("v");
+    Json meta = api2.itemPutData("v", "hello.txt", "0", "hello world", 11);
+    CHECK_EQ(meta.getPath("shout.shouted").asBool(false), true);
+    CHECK_EQ(meta.getPath("text.words").asInt(0), int64_t(2));
+    Json report = api2.itemExtract("v", true, {});
+    CHECK(report.isObject());
+}
+
+int main() { return metatest::runAll("metadata extraction"); }

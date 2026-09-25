@@ -8,6 +8,7 @@
 #include "core/ports/db/FtsRepository.hpp"
 #include "core/ports/db/ItemRepository.hpp"
 #include "core/ports/storage/Storage.hpp"
+#include "core/usecases/ExtractionService.hpp"
 
 #include <memory>
 #include <string>
@@ -86,6 +87,15 @@ public:
     Json fsinfo(const AuthContext& ctx, const std::string& vol);
     Json statfs(const AuthContext& ctx, const std::string& vol);
 
+    // ---- metadata extraction (spec handbook 9, handlers) ----
+    // Attach an ExtractionService to trigger extraction on every write.
+    // Without one, writes store metadata unchanged (extraction optional).
+    void setExtractionService(std::shared_ptr<ExtractionService> extraction);
+    // Manual re-extraction of specific items (by uid) or the whole volume
+    // (all=true). Returns a report {"extracted", "keys_updated", "errors"}.
+    Json itemExtract(const AuthContext& ctx, const std::string& vol, bool all,
+                     const std::vector<std::string>& uids);
+
     // ---- helpers exposed to adapters ----
     static bool validVolumeName(const std::string& name);
     static bool validUid(const std::string& uid);
@@ -104,6 +114,7 @@ private:
     std::shared_ptr<db::FtsRepository> fts_;
     std::shared_ptr<storage::Storage> storage_;
     std::shared_ptr<crypto::CryptoProvider> crypto_;
+    std::shared_ptr<ExtractionService> extraction_;
 };
 
 } // namespace metafs

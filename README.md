@@ -51,6 +51,9 @@ FUSE3, libpq, libmariadb.
 ## Documentation
 
 * [docs/spec/](docs/spec/) — extracted MetaFS specification (source of truth)
+* [docs/personas.md](docs/personas.md) — user personas, use cases, and gap
+  analysis (data hoarder, student, researcher, developer, CAD designer,
+  family archivist, agentic AI)
 * [docs/plans/milestones.md](docs/plans/milestones.md) — milestone plan
 * [docs/plans/architecture.md](docs/plans/architecture.md) — Clean
   Architecture: entities, ports, use cases, adapters

@@ -1,9 +1,11 @@
 #include "accessapi/LocalAccessApi.hpp"
 #include "accessapi/RpcServer.hpp"
+#include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "core/usecases/AccessService.hpp"
 #include "core/usecases/AuthService.hpp"
+#include "core/usecases/ExtractionService.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/opensslcrypto/OpenSslCrypto.hpp"
 
@@ -54,6 +56,14 @@ int main(int argc, char** argv) {
             std::make_shared<metafs::auth::SqlAuthenticator>(sqlite, crypto);
         auto access = std::make_shared<metafs::AccessService>(
             sqlite, sqlite, storage);
+        auto extraction =
+            std::make_shared<metafs::ExtractionService>(sqlite, storage);
+        for (auto& ex : metafs::extract::makeBuiltInExtractors())
+            extraction->registerExtractor(ex);
+        for (auto& ex : metafs::extract::loadCommandExtractors(
+                 root + "/extractors.json"))
+            extraction->registerExtractor(ex);
+        access->setExtractionService(extraction);
         auto auth = std::make_shared<metafs::AuthService>(authenticator,
                                                            sqlite, crypto);
         metafs::RpcServer server(access, auth, bind, port);
