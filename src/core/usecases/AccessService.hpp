@@ -9,6 +9,7 @@
 #include "core/ports/db/ItemRepository.hpp"
 #include "core/ports/storage/Storage.hpp"
 #include "core/usecases/ExtractionService.hpp"
+#include "core/usecases/ThumbService.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -103,6 +104,24 @@ public:
     Json itemExtract(const AuthContext& ctx, const std::string& vol, bool all,
                      const std::vector<std::string>& uids);
 
+    // ---- thumbnails (spec handbook 9, `thumb.*` keys) ----
+    // Attach a ThumbService to generate thumbnails on every image write.
+    // Without one, writes store metadata unchanged (thumbnails optional).
+    void setThumbService(std::shared_ptr<ThumbService> thumbs);
+
+    // Stream the item's thumbnail PNG to a sink, generating it lazily when
+    // the item has none yet (or its object is missing). Returns false when
+    // the item is not a decodable image; throws on missing/forbidden items.
+    bool itemThumb(const AuthContext& ctx, const std::string& vol,
+                   const std::string& uid,
+                   const std::function<void(const uint8_t*, int64_t)>& sink);
+
+    // Manual (re-)generation of thumbnails for specific items (by uid) or
+    // the whole volume (all=true; non-image items are skipped). Returns a
+    // report {"thumbnailed", "skipped", "errors"}.
+    Json itemThumbs(const AuthContext& ctx, const std::string& vol, bool all,
+                    const std::vector<std::string>& uids);
+
     // ---- helpers exposed to adapters ----
     static bool validVolumeName(const std::string& name);
     static bool validUid(const std::string& uid);
@@ -122,6 +141,7 @@ private:
     std::shared_ptr<storage::Storage> storage_;
     std::shared_ptr<crypto::CryptoProvider> crypto_;
     std::shared_ptr<ExtractionService> extraction_;
+    std::shared_ptr<ThumbService> thumbs_;
 };
 
 } // namespace metafs

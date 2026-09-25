@@ -5,7 +5,9 @@
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "core/usecases/AccessService.hpp"
 #include "core/usecases/AuthService.hpp"
+#include "adapters/thumbs/BuiltInThumbs.hpp"
 #include "core/usecases/ExtractionService.hpp"
+#include "core/usecases/ThumbService.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/opensslcrypto/OpenSslCrypto.hpp"
 
@@ -64,6 +66,9 @@ int main(int argc, char** argv) {
                  root + "/extractors.json"))
             extraction->registerExtractor(ex);
         access->setExtractionService(extraction);
+        auto thumbs = std::make_shared<metafs::ThumbService>(
+            sqlite, storage, metafs::thumb::makeBuiltInThumbGenerator());
+        access->setThumbService(thumbs);
         auto auth = std::make_shared<metafs::AuthService>(authenticator,
                                                            sqlite, crypto);
         metafs::RpcServer server(access, auth, bind, port);

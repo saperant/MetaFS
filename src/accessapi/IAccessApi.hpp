@@ -78,6 +78,16 @@ public:
     virtual Json itemExtract(const std::string& vol, bool all,
                              const std::vector<std::string>& uids) = 0;
 
+    // ---- thumbnails ----
+    // Stream the item's thumbnail PNG to a sink, generating it lazily when
+    // the item has none yet. Returns false for non-image items.
+    virtual bool itemThumb(const std::string& vol, const std::string& uid,
+                            const std::function<void(const uint8_t*, int64_t)>& sink) = 0;
+    // Manual (re-)generation for specific items or the whole volume.
+    // Returns a report {"thumbnailed", "skipped", "errors"}.
+    virtual Json itemThumbs(const std::string& vol, bool all,
+                            const std::vector<std::string>& uids) = 0;
+
     // ---- auth (network mode; local mode uses ambient context) ----
     virtual Json authRegister(const std::string& username,
                               const std::string& secret, bool admin) = 0;

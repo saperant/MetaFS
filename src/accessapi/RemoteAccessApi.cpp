@@ -390,6 +390,39 @@ Json RemoteAccessApi::itemExtract(const std::string& vol, bool all,
 
 // ---- auth ----
 
+// ---- thumbnails ----
+bool RemoteAccessApi::itemThumb(
+    const std::string& vol, const std::string& uid,
+    const std::function<void(const uint8_t*, int64_t)>& sink) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    Json result = callChecked("item.thumb", args);
+    if (result.isObject()) {
+        // {ok: false} means the item has no decodable thumbnail
+        return result.get("ok").asBool(false);
+    }
+    static crypto::OpenSslCrypto b64;
+    std::string decoded;
+    if (!b64.base64Decode(result.asString(""), decoded))
+        throw Error(Errc::Io, "invalid thumbnail payload");
+    if (!decoded.empty())
+        sink(reinterpret_cast<const uint8_t*>(decoded.data()),
+             static_cast<int64_t>(decoded.size()));
+    return true;
+}
+
+Json RemoteAccessApi::itemThumbs(const std::string& vol, bool all,
+                                  const std::vector<std::string>& uids) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("all", all);
+    Json arr = Json::makeArray();
+    for (const auto& u : uids) arr.push(u);
+    args.set("uids", arr);
+    return callChecked("item.thumbs", args);
+}
+
 Json RemoteAccessApi::authRegister(const std::string& username,
                                    const std::string& secret, bool admin) {
     Json args = Json::makeObject();

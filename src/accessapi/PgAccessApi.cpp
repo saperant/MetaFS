@@ -1,6 +1,8 @@
 #include "accessapi/PgAccessApi.hpp"
 
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/thumbs/BuiltInThumbs.hpp"
+#include "core/usecases/ThumbService.hpp"
 
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/opensslcrypto/OpenSslCrypto.hpp"
@@ -54,6 +56,11 @@ PgAccessApi::PgAccessApi(Options opts) {
                                                    "/extractors.json"))
         extraction->registerExtractor(ex);
     access_->setExtractionService(extraction);
+    // Thumbnails (spec handbook 9, `thumb.*`): built-in image handler,
+    // generated on every image write and lazily on first request.
+    auto thumbs = std::make_shared<ThumbService>(
+        items_, storage_, thumb::makeBuiltInThumbGenerator());
+    access_->setThumbService(thumbs);
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);
@@ -203,6 +210,18 @@ Json PgAccessApi::fsinfo(const std::string& vol) {
 Json PgAccessApi::itemExtract(const std::string& vol, bool all,
                               const std::vector<std::string>& uids) {
     return access_->itemExtract(ambientContext(), vol, all, uids);
+}
+
+// ---- thumbnails ----
+bool PgAccessApi::itemThumb(
+    const std::string& vol, const std::string& uid,
+    const std::function<void(const uint8_t*, int64_t)>& sink) {
+    return access_->itemThumb(ambientContext(), vol, uid, sink);
+}
+
+Json PgAccessApi::itemThumbs(const std::string& vol, bool all,
+                                 const std::vector<std::string>& uids) {
+    return access_->itemThumbs(ambientContext(), vol, all, uids);
 }
 
 // ---- auth ----

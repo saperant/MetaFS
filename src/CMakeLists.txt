@@ -5,6 +5,8 @@ add_library(metafs_core
   core/ports/storage/Storage.cpp
   core/usecases/AccessService.cpp
   core/usecases/AuthService.cpp
+  core/usecases/ExtractionService.cpp
+  core/usecases/ThumbService.cpp
 )
 target_include_directories(metafs_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
 metafs_warnings(metafs_core)
@@ -69,11 +71,23 @@ metafs_warnings(metafs_cli)
 # Metadata extractors (built-in handlers + external command plugins)
 add_library(metafs_extractors
   adapters/extractors/BuiltInExtractors.cpp
-  core/usecases/ExtractionService.cpp
 )
 target_include_directories(metafs_extractors PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_extractors PUBLIC metafs_core)
 metafs_warnings(metafs_extractors)
+
+# Thumbnail generator (built-in image handler: PNG/JPEG/GIF decode, PNG
+# encode) + the ThumbService use case (spec handbook 9, `thumb.*` keys).
+add_library(metafs_thumbs
+  adapters/thumbs/BuiltInThumbs.cpp
+)
+target_include_directories(metafs_thumbs PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(metafs_thumbs PUBLIC metafs_core)
+if(METAFS_HAVE_ZLIB)
+  target_compile_definitions(metafs_thumbs PUBLIC METAFS_HAVE_ZLIB)
+  target_link_libraries(metafs_thumbs PUBLIC ZLIB::ZLIB)
+endif()
+metafs_warnings(metafs_thumbs)
 
 # Access API implementations (Local, Remote, Server)
 add_library(metafs_accessapi
@@ -84,7 +98,7 @@ add_library(metafs_accessapi
 target_include_directories(metafs_accessapi PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_accessapi
   PUBLIC metafs_core metafs_sqlitedb metafs_localstorage
-         metafs_opensslcrypto metafs_sqlauth metafs_extractors)
+         metafs_opensslcrypto metafs_sqlauth metafs_extractors metafs_thumbs)
 metafs_warnings(metafs_accessapi)
 
 # PostgreSQL Access API

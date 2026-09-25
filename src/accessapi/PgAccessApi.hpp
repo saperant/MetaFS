@@ -78,6 +78,11 @@ public:
     // ---- metadata extraction ----
     Json itemExtract(const std::string& vol, bool all,
                      const std::vector<std::string>& uids) override;
+    // ---- thumbnails ----
+    bool itemThumb(const std::string& vol, const std::string& uid,
+                   const std::function<void(const uint8_t*, int64_t)>& sink) override;
+    Json itemThumbs(const std::string& vol, bool all,
+                    const std::vector<std::string>& uids) override;
 
     // ---- auth ----
     Json authRegister(const std::string& username, const std::string& secret,
