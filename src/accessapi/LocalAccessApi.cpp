@@ -3,6 +3,7 @@
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
 #include "adapters/triggers/CommandTriggers.hpp"
+#include "core/usecases/ArchiveService.hpp"
 #include "core/usecases/TriggerService.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
 #include "core/usecases/ThumbService.hpp"
@@ -77,6 +78,10 @@ LocalAccessApi::LocalAccessApi(Options opts) {
                                                 "/triggers.json"))
         triggers->registerTrigger(t);
     access_->setTriggerService(triggers);
+    // marc archive format (spec quickreference): off-volume backup and
+    // the migration path between databases.
+    access_->setArchiveService(
+        std::make_shared<ArchiveService>(items_, storage_));
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);
@@ -244,6 +249,26 @@ bool LocalAccessApi::itemThumb(
     return access_->itemThumb(ambientContext(), vol, uid, sink);
 }
 
+Json LocalAccessApi::archiveCreate(const std::string& vol,
+                                  const std::string& path,
+                                  const std::vector<std::string>& uids,
+                                  bool verbose) {
+    return access_->archiveCreate(ambientContext(), vol, path, uids, verbose);
+}
+Json LocalAccessApi::archiveAdd(const std::string& vol,
+                                const std::string& path,
+                                const std::vector<std::string>& uids,
+                                bool verbose) {
+    return access_->archiveAdd(ambientContext(), vol, path, uids, verbose);
+}
+Json LocalAccessApi::archiveToc(const std::string& path) {
+    return access_->archiveToc(ambientContext(), path);
+}
+Json LocalAccessApi::archiveExtract(const std::string& vol,
+                                    const std::string& path,
+                                    const std::string& parentUid) {
+    return access_->archiveExtract(ambientContext(), vol, path, parentUid);
+}
 Json LocalAccessApi::itemTrigger(const std::string& vol,
                                 const std::string& handler,
                                 const std::string& event,

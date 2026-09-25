@@ -75,6 +75,15 @@ public:
     // ---- thumbnails ----
     bool itemThumb(const std::string& vol, const std::string& uid,
                    const std::function<void(const uint8_t*, int64_t)>& sink) override;
+    Json archiveCreate(const std::string& vol, const std::string& path,
+                       const std::vector<std::string>& uids,
+                       bool verbose) override;
+    Json archiveAdd(const std::string& vol, const std::string& path,
+                    const std::vector<std::string>& uids,
+                    bool verbose) override;
+    Json archiveToc(const std::string& path) override;
+    Json archiveExtract(const std::string& vol, const std::string& path,
+                        const std::string& parentUid) override;
     Json itemTrigger(const std::string& vol, const std::string& handler,
                      const std::string& event, const std::string& uid) override;
     Json triggersReport() override;

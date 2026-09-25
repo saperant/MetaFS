@@ -145,7 +145,9 @@ void Cli::usage() {
            "  mkdir <name> [--parent <uid>]         create folder\n"
            "  fsck [data|metadata|hash]             check volume (mfsck)\n"
            "  fsinfo                                volume info (mfsinfo)\n"
-           "  extract <uid>... | --all              re-run metadata extractors\n"           "  trigger [handler] [event] [uid]       list or fire triggers\n"
+           "  extract <uid>... | --all              re-run metadata extractors\n"           "  marc c|a|t|x <archive> <uid>...        archive backup (see\n"
+           "    +v verbose, +z compression)\n"
+           "  trigger [handler] [event] [uid]       list or fire triggers\n"
            "  thumb <uid> <dst-path>                export thumbnail PNG\n"
            "  thumb --regenerate <uid>... | --all    re-generate thumbnails\n"
            "  hist <key> [range] [buckets]          histogram (mfind -H)\n"
@@ -221,6 +223,8 @@ int Cli::run(int argc, char** argv) {
                                            cargs.data());
         if (cmd == "trigger") return cmdTrigger(static_cast<int>(cargs.size()),
                                                 cargs.data());
+        if (cmd == "marc") return cmdMarc(static_cast<int>(cargs.size()),
+                                          cargs.data());
         if (cmd == "hist") return cmdHist(static_cast<int>(cargs.size()),
                                          cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
@@ -907,6 +911,70 @@ int Cli::cmdTrigger(int argc, char** argv) {
     Json report = api_->itemTrigger(volume_, handler, event, uid);
     std::cout << report.dumpPretty();
     return report.get("errors").size() > 0 ? 1 : 0;
+}
+
+// marc (spec quickreference): c create, a add, t toc, x extract;
+// modifiers +v verbose, +z compression (reserved), archive "-" =
+// stdin/stdout.
+int Cli::cmdMarc(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "marc c|a|t|x <archive> <uid>...\n";
+        return 1;
+    }
+    std::string op = args[0];
+    // modifiers may be glued to the op: "cv", "cz", "cvz"
+    bool verbose = false;
+    bool compression = false;
+    std::string flags;
+    for (char c : op) {
+        if (c == 'v') verbose = true;
+        if (c == 'z') compression = true;
+        if (c == 'p') flags += 'p';
+    }
+    std::string base;
+    for (char c : op)
+        if (c != 'v' && c != 'z' && c != 'p') base.push_back(c);
+    if (base != "c" && base != "a" && base != "t" && base != "x") {
+        std::cerr << "marc: unknown operation: " << op << "\n";
+        return 1;
+    }
+    args.erase(args.begin());
+    if (args.empty()) {
+        std::cerr << "marc " << base << " <archive> <uid>...\n";
+        return 1;
+    }
+    std::string archive = args[0];
+    args.erase(args.begin());
+    if (base == "t") {
+        Json toc = api_->archiveToc(archive);
+        std::cout << toc.dumpPretty();
+        return 0;
+    }
+    if (base == "x") {
+        std::string parent = optValue(args, "--parent", "0");
+        std::vector<std::string> rest;
+        for (const auto& a : args)
+            if (a.rfind("--", 0) != 0) rest.push_back(a);
+        (void)rest;
+        Json report = api_->archiveExtract(volume_, archive, parent);
+        std::cout << report.dumpPretty();
+        return report.get("errors").size() > 0 ? 1 : 0;
+    }
+    if (args.empty()) {
+        std::cerr << "marc " << base << " " << archive << " <uid>...\n";
+        return 1;
+    }
+    if (base == "c") {
+        Json report = api_->archiveCreate(volume_, archive, args, verbose);
+        std::cout << report.dumpPretty();
+        return 0;
+    }
+    Json report = api_->archiveAdd(volume_, archive, args, verbose);
+    std::cout << report.dumpPretty();
+    (void)compression;
+    (void)flags;
+    return 0;
 }
 
 int Cli::cmdHist(int argc, char** argv) {

@@ -60,6 +60,78 @@ void AccessService::setExtractionService(
     extraction_ = std::move(extraction);
 }
 
+void AccessService::setArchiveService(
+    std::shared_ptr<ArchiveService> archive) {
+    archive_ = std::move(archive);
+}
+
+Json AccessService::archiveCreate(const AuthContext& ctx,
+                                  const std::string& vol,
+                                  const std::string& path,
+                                  const std::vector<std::string>& uids,
+                                  bool verbose) {
+    requireVolume(vol);
+    for (const auto& uid : uids) {
+        Item item = loadItem(vol, uid);
+        checkRead(ctx, item);
+    }
+    if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
+    Json report = archive_->create(vol, path, uids, verbose);
+    // export trigger (spec 1.1.3) for each archived item
+    for (const auto& uid : uids) {
+        try {
+            Item item = loadItem(vol, uid);
+            fireTrigger("export", vol, item);
+        } catch (const Error&) {
+        }
+    }
+    return report;
+}
+
+Json AccessService::archiveAdd(const AuthContext& ctx,
+                              const std::string& vol,
+                              const std::string& path,
+                              const std::vector<std::string>& uids,
+                              bool verbose) {
+    requireVolume(vol);
+    for (const auto& uid : uids) {
+        Item item = loadItem(vol, uid);
+        checkRead(ctx, item);
+    }
+    if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
+    return archive_->add(vol, path, uids, verbose);
+}
+
+Json AccessService::archiveToc(const AuthContext& ctx,
+                              const std::string& path) {
+    if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
+    return archive_->toc(path);
+}
+
+Json AccessService::archiveExtract(const AuthContext& ctx,
+                                   const std::string& vol,
+                                   const std::string& path,
+                                   const std::string& parentUid) {
+    requireVolume(vol);
+    if (parentUid != "0" && !parentUid.empty()) {
+        Item parent = loadItem(vol, parentUid);
+        if (!parent.isFolder())
+            throw Error(Errc::Invalid, "parent is not a folder");
+        checkWrite(ctx, parent);
+    }
+    if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
+    Json report = archive_->extract(vol, path, parentUid);
+    // import trigger (spec 1.1.3) for the extracted items
+    if (triggers_) {
+        Json uids = report.get("uids");
+        for (const auto& u : uids.array()) {
+            auto opt = items_->getItem(vol, u.asString());
+            if (opt) triggers_->fireEvent("import", vol, *opt);
+        }
+    }
+    return report;
+}
+
 void AccessService::setTriggerService(
     std::shared_ptr<TriggerService> triggers) {
     triggers_ = std::move(triggers);

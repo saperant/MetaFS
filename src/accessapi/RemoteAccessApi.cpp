@@ -412,6 +412,46 @@ bool RemoteAccessApi::itemThumb(
     return true;
 }
 
+Json RemoteAccessApi::archiveCreate(const std::string& vol,
+                                    const std::string& path,
+                                    const std::vector<std::string>& uids,
+                                    bool verbose) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("path", path);
+    Json arr = Json::makeArray();
+    for (const auto& u : uids) arr.push(u);
+    args.set("uids", arr);
+    args.set("verbose", verbose);
+    return call("archive.create", args);
+}
+Json RemoteAccessApi::archiveAdd(const std::string& vol,
+                                const std::string& path,
+                                const std::vector<std::string>& uids,
+                                bool verbose) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("path", path);
+    Json arr = Json::makeArray();
+    for (const auto& u : uids) arr.push(u);
+    args.set("uids", arr);
+    args.set("verbose", verbose);
+    return call("archive.add", args);
+}
+Json RemoteAccessApi::archiveToc(const std::string& path) {
+    Json args = Json::makeObject();
+    args.set("path", path);
+    return call("archive.toc", args);
+}
+Json RemoteAccessApi::archiveExtract(const std::string& vol,
+                                     const std::string& path,
+                                     const std::string& parentUid) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("path", path);
+    args.set("parent", parentUid);
+    return call("archive.extract", args);
+}
 Json RemoteAccessApi::itemTrigger(const std::string& vol,
                                   const std::string& handler,
                                   const std::string& event,
