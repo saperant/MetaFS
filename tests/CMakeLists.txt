@@ -5,7 +5,7 @@ function(metafs_add_test name sources)
   target_link_libraries(${name} PRIVATE
     metafs_accessapi metafs_cli metafs_localstorage metafs_sqlitedb
     metafs_opensslcrypto metafs_sqlauth metafs_thumbs metafs_extractors
-    metafs_geo)
+    metafs_geo metafs_triggers)
   metafs_warnings(${name})
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -22,3 +22,4 @@ metafs_add_test(test_extract test_extract.cpp)
 metafs_add_test(test_thumbs test_thumbs.cpp)
 metafs_add_test(test_cli test_cli.cpp)
 metafs_add_test(test_geo test_geo.cpp)
+metafs_add_test(test_triggers test_triggers.cpp)

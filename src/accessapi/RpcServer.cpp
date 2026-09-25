@@ -233,6 +233,12 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
         static crypto::OpenSslCrypto b64;
         return Json(b64.base64Encode(data));
     }
+    if (method == "item.trigger")
+        return access_->itemTrigger(ctx, vol,
+                                    args.get("handler").asString(),
+                                    args.get("event").asString("update"),
+                                    args.get("uid").asString());
+    if (method == "triggers.report") return access_->triggersReport();
     if (method == "item.thumbs") {
         Json uidJson = args.get("uids");
         std::vector<std::string> uids;

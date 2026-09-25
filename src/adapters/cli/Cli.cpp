@@ -145,7 +145,8 @@ void Cli::usage() {
            "  mkdir <name> [--parent <uid>]         create folder\n"
            "  fsck [data|metadata|hash]             check volume (mfsck)\n"
            "  fsinfo                                volume info (mfsinfo)\n"
-           "  extract <uid>... | --all              re-run metadata extractors\n"           "  thumb <uid> <dst-path>                export thumbnail PNG\n"
+           "  extract <uid>... | --all              re-run metadata extractors\n"           "  trigger [handler] [event] [uid]       list or fire triggers\n"
+           "  thumb <uid> <dst-path>                export thumbnail PNG\n"
            "  thumb --regenerate <uid>... | --all    re-generate thumbnails\n"
            "  hist <key> [range] [buckets]          histogram (mfind -H)\n"
            "  login <username>                     authenticate (network)\n"
@@ -218,6 +219,8 @@ int Cli::run(int argc, char** argv) {
                                                 cargs.data());
         if (cmd == "thumb") return cmdThumb(static_cast<int>(cargs.size()),
                                            cargs.data());
+        if (cmd == "trigger") return cmdTrigger(static_cast<int>(cargs.size()),
+                                                cargs.data());
         if (cmd == "hist") return cmdHist(static_cast<int>(cargs.size()),
                                          cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
@@ -851,6 +854,59 @@ int Cli::cmdThumb(int argc, char** argv) {
         return 1;
     }
     return 0;
+}
+
+// mtrigger (spec handbook 3.2.10): list triggers, or fire an event to a
+// handler (or all handlers) on an item or the volume.
+int Cli::cmdTrigger(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    bool json = hasFlag(args, "-j");
+    if (args.empty()) {
+        // list registered triggers
+        Json report = api_->triggersReport();
+        if (json) {
+            std::cout << report.dumpPretty();
+            return 0;
+        }
+        if (report.size() == 0) {
+            std::cout << "no triggers registered\n";
+            return 0;
+        }
+        for (const auto& t : report.array()) {
+            Json evs = t.get("events");
+            std::cout << t.get("name").asString();
+            if (evs.size() > 0) {
+                std::cout << "  [";
+                for (size_t i = 0; i < evs.size(); ++i) {
+                    if (i) std::cout << ", ";
+                    std::cout << evs.array()[i].asString();
+                }
+                std::cout << "]";
+            } else {
+                std::cout << "  [all events]";
+            }
+            std::cout << "\n";
+        }
+        return 0;
+    }
+    // fire: trigger [handler] [event] [uid]
+    std::string handler = args.size() > 0 ? args[0] : "";
+    std::string event = args.size() > 1 ? args[1] : "update";
+    std::string uid = args.size() > 2 ? args[2] : "";
+    // allow the "trigger fire <handler> ..." form too
+    if (handler == "fire" || handler == "-f") {
+        handler = args.size() > 1 ? args[1] : "";
+        event = args.size() > 2 ? args[2] : "update";
+        uid = args.size() > 3 ? args[3] : "";
+    }
+    if (args[0].rfind("--", 0) == 0 && args[0] != "--all") {
+        std::cerr << "trigger: unknown option " << args[0] << "\n";
+        return 1;
+    }
+    // bare "trigger <handler>" means fire update to that handler
+    Json report = api_->itemTrigger(volume_, handler, event, uid);
+    std::cout << report.dumpPretty();
+    return report.get("errors").size() > 0 ? 1 : 0;
 }
 
 int Cli::cmdHist(int argc, char** argv) {

@@ -75,6 +75,9 @@ public:
     // ---- thumbnails ----
     bool itemThumb(const std::string& vol, const std::string& uid,
                    const std::function<void(const uint8_t*, int64_t)>& sink) override;
+    Json itemTrigger(const std::string& vol, const std::string& handler,
+                     const std::string& event, const std::string& uid) override;
+    Json triggersReport() override;
     Json itemThumbs(const std::string& vol, bool all,
                     const std::vector<std::string>& uids) override;
 

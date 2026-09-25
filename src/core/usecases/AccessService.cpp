@@ -60,6 +60,44 @@ void AccessService::setExtractionService(
     extraction_ = std::move(extraction);
 }
 
+void AccessService::setTriggerService(
+    std::shared_ptr<TriggerService> triggers) {
+    triggers_ = std::move(triggers);
+}
+
+// Fire an item event at all registered triggers (failures are isolated
+// and reported inside the TriggerService; they never fail the operation).
+void AccessService::fireTrigger(const std::string& event,
+                                 const std::string& vol, const Item& item,
+                                 const std::vector<std::string>& keys) {
+    if (!triggers_) return;
+    triggers_->fireEvent(event, vol, item, keys);
+}
+
+Json AccessService::itemTrigger(const AuthContext& ctx,
+                                const std::string& vol,
+                                const std::string& handler,
+                                const std::string& event,
+                                const std::string& uid) {
+    requireVolume(vol);
+    if (!triggers_) {
+        Json out = Json::makeObject();
+        out.set("fired", 0.0);
+        out.set("errors", Json::makeArray());
+        return out;
+    }
+    if (uid.empty())
+        return triggers_->fireManual(vol, handler, event, nullptr);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, item);
+    return triggers_->fireManual(vol, handler, event, &item);
+}
+
+Json AccessService::triggersReport() const {
+    if (!triggers_) return Json::makeArray();
+    return triggers_->triggersReport();
+}
+
 void AccessService::setGeoLookup(std::shared_ptr<geo::GeoLookup> geo) {
     geo_ = std::move(geo);
 }
@@ -321,6 +359,8 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
         meta = item.meta();
     // on-write thumbnail trigger: store a preview object and set thumb.*
     if (thumbs_) thumbs_->generateThumb(vol, item);
+    // generalized trigger system (spec 1.1.3): content finalized
+    fireTrigger(existing && version > 1 ? "update" : "create", vol, item);
     indexItemText(vol, item);
     return item.meta();
 }
@@ -333,6 +373,8 @@ bool AccessService::itemGetContent(
     if (item.isFolder()) throw Error(Errc::Invalid, "item is a folder");
     int64_t total = storage_->copyTo(vol, item.hash(), sink);
     if (total < 0) throw Error(Errc::Io, "failed to read content");
+    // open trigger (spec 1.1.3): item has been read
+    fireTrigger("open", vol, item);
     Json meta = item.meta();
     int64_t t = nowSec();
     meta.set("atime", static_cast<double>(t));
@@ -371,6 +413,8 @@ Json AccessService::itemPutFolder(const AuthContext& ctx, const std::string& vol
     Item item(meta);
     item.setUid(uid);
     items_->upsertItem(vol, item);
+    // mkdir trigger (spec 1.1.3): a new folder was created
+    fireTrigger("mkdir", vol, item);
     return meta;
 }
 bool AccessService::itemGet(const AuthContext& ctx, const std::string& vol,
@@ -435,6 +479,10 @@ Json AccessService::itemMetaSet(const AuthContext& ctx, const std::string& vol,
     Item updated(meta);
     updated.setUid(uid);
     items_->upsertItem(vol, updated);
+    // meta trigger (spec 1.1.3): metadata was altered; pass the keys
+    std::vector<std::string> keys;
+    for (const auto& kv : patch.object()) keys.push_back(kv.first);
+    fireTrigger("meta", vol, updated, keys);
     indexItemText(vol, updated);
     return meta;
 }
@@ -566,6 +614,8 @@ bool AccessService::itemRm(const AuthContext& ctx, const std::string& vol,
     Item updated(meta);
     updated.setUid(uid);
     items_->upsertItem(vol, updated);
+    // delete trigger (spec 1.1.3): item moved to trash
+    fireTrigger("delete", vol, updated);
     fts_->remove(vol, uid);
     return true;
 }
@@ -582,6 +632,8 @@ bool AccessService::itemUndelete(const AuthContext& ctx, const std::string& vol,
     Item updated(meta);
     updated.setUid(uid);
     items_->upsertItem(vol, updated);
+    // undelete trigger (spec 1.1.3): item restored from trash
+    fireTrigger("undelete", vol, updated);
     indexItemText(vol, updated);
     return true;
 }
@@ -590,6 +642,8 @@ bool AccessService::itemPurge(const AuthContext& ctx, const std::string& vol,
     requireVolume(vol);
     Item item = loadItem(vol, uid);
     checkWrite(ctx, item);
+    // purge trigger (spec 1.1.3): item discharged entirely
+    fireTrigger("purge", vol, item);
     if (!item.isFolder() && !item.hash().empty())
         storage_->remove(vol, item.hash());
     fts_->remove(vol, uid);
