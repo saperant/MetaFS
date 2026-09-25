@@ -190,6 +190,23 @@ Json RemoteAccessApi::itemPutData(const std::string& vol,
     return callChecked("item.putData", args);
 }
 
+bool RemoteAccessApi::itemGetContent(
+    const std::string& vol, const std::string& uid,
+    const std::function<void(const uint8_t*, int64_t)>& sink) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    Json result = callChecked("item.getContent", args);
+    static crypto::OpenSslCrypto b64;
+    std::string decoded;
+    if (!b64.base64Decode(result.asString(""), decoded))
+        throw Error(Errc::Io, "invalid content payload");
+    if (!decoded.empty())
+        sink(reinterpret_cast<const uint8_t*>(decoded.data()),
+             static_cast<int64_t>(decoded.size()));
+    return true;
+}
+
 bool RemoteAccessApi::itemGet(const std::string& vol, const std::string& uid,
                               const std::string& dstPath) {
     Json args = Json::makeObject();

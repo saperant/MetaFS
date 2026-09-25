@@ -2,6 +2,8 @@
 
 #include "core/entities/Json.hpp"
 
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -31,6 +33,10 @@ public:
                              size_t len) = 0;
     virtual bool itemGet(const std::string& vol, const std::string& uid,
                          const std::string& dstPath) = 0;
+    // Stream item content to a sink (binary-safe, no temp file).
+    virtual bool itemGetContent(
+        const std::string& vol, const std::string& uid,
+        const std::function<void(const uint8_t*, int64_t)>& sink) = 0;
     virtual Json itemMeta(const std::string& vol, const std::string& uid) = 0;
     virtual Json itemMetaSet(const std::string& vol, const std::string& uid,
                              const Json& patch,
