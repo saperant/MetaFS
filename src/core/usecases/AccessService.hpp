@@ -5,6 +5,7 @@
 #include "core/entities/Json.hpp"
 #include "core/entities/Query.hpp"
 #include "core/ports/crypto/CryptoProvider.hpp"
+#include "core/ports/geo/GeoLookup.hpp"
 #include "core/ports/db/FtsRepository.hpp"
 #include "core/ports/db/ItemRepository.hpp"
 #include "core/ports/storage/Storage.hpp"
@@ -104,6 +105,17 @@ public:
     Json itemExtract(const AuthContext& ctx, const std::string& vol, bool all,
                      const std::vector<std::string>& uids);
 
+    // ---- location (spec quickreference "Location/GPS") ----
+    // Attach a GeoLookup to resolve `location.city` (and optionally
+    // `location.country`) to `location.lat`/`location.long` coordinates
+    // when metadata is set, and to answer `location:` find terms.
+    // Without one, cities are stored as-is (geo queries need coordinates).
+    void setGeoLookup(std::shared_ptr<geo::GeoLookup> geo);
+    // Resolve a city/country to a place; false when no lookup is attached
+    // or the city is unknown. Exposed to frontends (CLI/RPC/web).
+    bool geoResolve(const std::string& city, const std::string& country,
+                    geo::Place& out);
+
     // ---- thumbnails (spec handbook 9, `thumb.*` keys) ----
     // Attach a ThumbService to generate thumbnails on every image write.
     // Without one, writes store metadata unchanged (thumbnails optional).
@@ -142,6 +154,8 @@ private:
     std::shared_ptr<crypto::CryptoProvider> crypto_;
     std::shared_ptr<ExtractionService> extraction_;
     std::shared_ptr<ThumbService> thumbs_;
+    std::shared_ptr<geo::GeoLookup> geo_;
+    Json expandLocationQuery(const Json& query) const;
 };
 
 } // namespace metafs

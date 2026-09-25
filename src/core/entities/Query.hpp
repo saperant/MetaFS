@@ -11,6 +11,7 @@ namespace metafs {
 // MongoDB Query Language subset (see docs/spec/programming.md):
 // { key: value } equality, { key: { $gt/$gte/$lt/$lte/$ne/$eq: v } },
 // { key: { $exists: 0|1 } }, { key: { $regex: "...", $options: "i" } },
+// { "location.lat": { $near: { lat, long, dist } } } (haversine distance),
 // { $and: [...] }, { $or: [...] }, { $not: {...} }, { $nor: [...] }.
 // Unknown operators are rejected (see security plan §5).
 class Query {
@@ -27,12 +28,18 @@ public:
     }
 
     bool empty() const { return q_.isNull() || q_.size() == 0; }
+    // Haversine great-circle distance in meters (shared by $near and
+    // frontends that need to compute distances themselves).
+    static double distanceMeters(double lat1, double lon1, double lat2,
+                                 double lon2);
 
 private:
     static bool matchObject(const Json& q, const Json& meta);
-    static bool matchCondition(const Json& cond, const Json& value);
+    static bool matchCondition(const Json& cond, const Json& value,
+                              const std::string& key, const Json& meta);
     static bool matchOperator(const std::string& op, const Json& cond,
-                              const Json& value);
+                              const Json& value, const std::string& key,
+                              const Json& meta);
     static bool equalValues(const Json& a, const Json& b);
     static int compareValues(const Json& a, const Json& b);
     static std::regex makeRegex(const std::string& pattern,

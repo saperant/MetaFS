@@ -4,7 +4,8 @@ function(metafs_add_test name sources)
                                              ${CMAKE_SOURCE_DIR}/tests)
   target_link_libraries(${name} PRIVATE
     metafs_accessapi metafs_cli metafs_localstorage metafs_sqlitedb
-    metafs_opensslcrypto metafs_sqlauth metafs_thumbs metafs_extractors)
+    metafs_opensslcrypto metafs_sqlauth metafs_thumbs metafs_extractors
+    metafs_geo)
   metafs_warnings(${name})
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -20,3 +21,4 @@ endif()
 metafs_add_test(test_extract test_extract.cpp)
 metafs_add_test(test_thumbs test_thumbs.cpp)
 metafs_add_test(test_cli test_cli.cpp)
+metafs_add_test(test_geo test_geo.cpp)

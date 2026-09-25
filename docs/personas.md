@@ -424,9 +424,16 @@ four personas at once.
    Related small fix: ~~wire `parseRelativeDate` into `termToQuery`~~
    **fixed**: relative and absolute dates now work on any `*time`/
    `*date` key in `find` and `meta` [now].
-5. **Location: Geonames lookup + `location:` queries** [spec] — flagship
-   consumer feature ("photos from Paris"); the query-language plumbing
-   (smart values, distances) already exists.
+5. **Location: Geonames lookup + `location:` queries** [now] —
+   ~~flagship consumer feature ("photos from Paris"); the query-language
+   plumbing (smart values, distances) already exists.~~ **Landed**: a
+   `GeoLookup` port + Geonames adapter (cities500-style TSV dump at
+   `<root>/cities500.txt`, built-in fallback cities), `$near` (haversine)
+   in the query language, write-time enrichment (`meta
+   --location.city=Berlin` stores `location.lat`/`long`/`country`),
+   find-time city resolution (`find location:Paris`,
+   `location:city=X,country=US,dist=200km`, raw `lat=..,long=..`,
+   bare `location:` for any located item).
 6. **Recursive tree import/export (`put -r`, sync, or `metafs-rsync` with
    mtime preservation)** [gap] — ~~every bulk persona needs it; today's
    file-by-file `put` makes the hoarder's migration a script-writing

@@ -1,6 +1,7 @@
 #include "accessapi/PgAccessApi.hpp"
 
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/geo/GeonamesLookup.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
 #include "core/usecases/ThumbService.hpp"
 
@@ -61,6 +62,8 @@ PgAccessApi::PgAccessApi(Options opts) {
     auto thumbs = std::make_shared<ThumbService>(
         items_, storage_, thumb::makeBuiltInThumbGenerator());
     access_->setThumbService(thumbs);
+    access_->setGeoLookup(geo::makeGeonamesLookup(storageRoot_ +
+                                                  "/cities500.txt"));
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);

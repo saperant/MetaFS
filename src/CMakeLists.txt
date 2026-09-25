@@ -89,6 +89,14 @@ if(METAFS_HAVE_ZLIB)
 endif()
 metafs_warnings(metafs_thumbs)
 
+# Geonames lookup (GeoLookup port: cities500-style TSV dump)
+add_library(metafs_geo
+  adapters/geo/GeonamesLookup.cpp
+)
+target_include_directories(metafs_geo PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(metafs_geo PUBLIC metafs_core)
+metafs_warnings(metafs_geo)
+
 # Access API implementations (Local, Remote, Server)
 add_library(metafs_accessapi
   accessapi/LocalAccessApi.cpp
@@ -98,7 +106,8 @@ add_library(metafs_accessapi
 target_include_directories(metafs_accessapi PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_accessapi
   PUBLIC metafs_core metafs_sqlitedb metafs_localstorage
-         metafs_opensslcrypto metafs_sqlauth metafs_extractors metafs_thumbs)
+         metafs_opensslcrypto metafs_sqlauth metafs_extractors metafs_thumbs
+         metafs_geo)
 metafs_warnings(metafs_accessapi)
 
 # PostgreSQL Access API

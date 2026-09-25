@@ -109,8 +109,10 @@ Finding items:
 whereas the `key` is the key, e.g. `name` or also `image.pixels`, special keys
 are:
 
-*   `location`: either define `city` (and optionally `country`) or `lat` &
-    `long` to find items
+*   `location`: either define `city` (and optionally `country`, plus
+    `dist` in meters, default 10km) or `lat` & `long` to find items; the
+    server resolves cities via the Geonames lookup and matches with the
+    `$near` (haversine distance) operator
 *   `fts`: define the word which should be searched for in the full text
     index/search (fts)
 

@@ -125,6 +125,7 @@ void Cli::usage() {
            "  volume create|list|drop|info <name>   manage volumes (metafs)\n"
            "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
            "  find <term|key:term>... [-l|-j]       search, terms ANDed (mfind)\n"
+           "    location:City|city=X,dist=200km|lat=..,long=..  geo search\n"
            "  meta --key=val ... <uid>              set metadata (mmeta)\n"
            "  meta --key ... <uid>                  show key\n"
            "  meta --key= ... <uid>                 remove key\n"

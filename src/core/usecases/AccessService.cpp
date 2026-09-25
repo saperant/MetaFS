@@ -60,6 +60,17 @@ void AccessService::setExtractionService(
     extraction_ = std::move(extraction);
 }
 
+void AccessService::setGeoLookup(std::shared_ptr<geo::GeoLookup> geo) {
+    geo_ = std::move(geo);
+}
+
+bool AccessService::geoResolve(const std::string& city,
+                                const std::string& country,
+                                geo::Place& out) {
+    if (!geo_) return false;
+    return geo_->resolve(city, country, out);
+}
+
 void AccessService::setThumbService(std::shared_ptr<ThumbService> thumbs) {
     thumbs_ = std::move(thumbs);
 }
@@ -400,6 +411,23 @@ Json AccessService::itemMetaSet(const AuthContext& ctx, const std::string& vol,
     Json meta = item.meta();
     meta.merge(patch);
     for (const auto& key : removeKeys) meta.removePath(key);
+    // resolve location.city to GPS coordinates when a geo lookup is
+    // attached (spec quickreference "Location/GPS": mmeta --location.city)
+    if (geo_ && meta.contains("location")) {
+        Json loc = meta.get("location");
+        std::string city = loc.get("city").asString();
+        std::string country = loc.get("country").asString();
+        if (!city.empty() && loc.get("lat").isNull()) {
+            geo::Place place;
+            if (geo_->resolve(city, country, place)) {
+                loc.set("lat", place.lat);
+                loc.set("long", place.lon);
+                if (loc.get("country").asString().empty())
+                    loc.set("country", place.country);
+                meta.set("location", loc);
+            }
+        }
+    }
     // system-controlled keys stay consistent (per spec: ctime/utime/atime are
     // system controlled; mtime/otime may be set by the user)
     meta.set("utime", static_cast<double>(nowSec()));
@@ -423,11 +451,40 @@ Json AccessService::itemList(const AuthContext& ctx, const std::string& vol,
     }
     return out;
 }
+// Rewrite {"location": {"city": ..., "dist": ...}} (and the
+// "location.lat": {"$near": ...} form passes through unchanged) into a
+// $near query on coordinates. Returns the input unchanged when no geo
+// lookup is attached or the query has no location clause.
+Json AccessService::expandLocationQuery(const Json& query) const {
+    if (query.isNull() || !query.isObject() || !geo_) return query;
+    Json out = query;
+    Json loc = out.get("location");
+    if (loc.isObject()) {
+        std::string city = loc.get("city").asString();
+        std::string country = loc.get("country").asString();
+        if (!city.empty()) {
+            geo::Place place;
+            if (geo_->resolve(city, country, place)) {
+                double dist = loc.get("dist").asNumber(10000);
+                Json near = Json::makeObject();
+                Json coord = Json::makeObject();
+                coord.set("lat", place.lat);
+                coord.set("long", place.lon);
+                coord.set("dist", dist);
+                near.set("$near", coord);
+                out.set("location.lat", near);
+                out.remove("location");
+            }
+        }
+    }
+    return out;
+}
+
 Json AccessService::itemFind(const AuthContext& ctx, const std::string& vol,
                              const Json& query, const std::string& sortKey,
                              bool descending, int64_t skip, int64_t limit) {
     requireVolume(vol);
-    Query q(query);
+    Query q(expandLocationQuery(query));
     std::vector<Json> hits;
     for (const auto& item : items_->allItems(vol, false)) {
         try {

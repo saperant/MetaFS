@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 namespace metafs {
 
@@ -12,9 +13,10 @@ bool isOperator(const std::string& key) {
 }
 
 bool knownOperator(const std::string& key) {
-    static const char* ops[] = {"$eq",  "$gt",  "$gte", "$lt",  "$lte",
-                                "$ne",  "$not", "$and", "$or",  "$nor",
-                                "$exists", "$regex", "$options", "$in"};
+    static const char* ops[] = {"$eq",   "$gt",   "$gte",  "$lt",  "$lte",
+                                "$ne",   "$not",  "$and",  "$or",  "$nor",
+                                "$exists", "$regex", "$options", "$in",
+                                "$near"};
     for (const char* op : ops)
         if (key == op) return true;
     return false;
@@ -62,13 +64,14 @@ bool Query::matchObject(const Json& q, const Json& meta) {
             }
         } else {
             Json value = meta.getPath(key);
-            if (!matchCondition(kv.second, value)) return false;
+            if (!matchCondition(kv.second, value, key, meta)) return false;
         }
     }
     return true;
 }
 
-bool Query::matchCondition(const Json& cond, const Json& value) {
+bool Query::matchCondition(const Json& cond, const Json& value,
+                           const std::string& key, const Json& meta) {
     if (cond.isObject()) {
         bool hasOperator = false;
         for (const auto& kv : cond.object()) {
@@ -83,7 +86,8 @@ bool Query::matchCondition(const Json& cond, const Json& value) {
             for (const auto& kv : cond.object()) {
                 if (!isOperator(kv.first)) continue;
                 if (kv.first == "$options") continue;
-                if (!matchOperator(kv.first, cond, value)) return false;
+                if (!matchOperator(kv.first, cond, value, key, meta))
+                    return false;
             }
             return true;
         }
@@ -96,7 +100,8 @@ bool Query::matchCondition(const Json& cond, const Json& value) {
 }
 
 bool Query::matchOperator(const std::string& op, const Json& cond,
-                          const Json& value) {
+                          const Json& value, const std::string& key,
+                          const Json& meta) {
     if (op == "$exists") {
         bool want = cond.get(op).asBool(false);
         bool has = !value.isNull();
@@ -117,6 +122,26 @@ bool Query::matchOperator(const std::string& op, const Json& cond,
         for (const auto& e : cond.array())
             if (equalValues(value, e)) return true;
         return false;
+    }
+    if (op == "$near") {
+        // { "<key>.lat": { "$near": { lat, long, dist } } }: haversine
+        // distance between the item's lat/long pair and the target
+        // coordinates within `dist` meters (spec quickreference
+        // "Location/GPS"). The matched value is the item's latitude; the
+        // longitude is read from the sibling "...long" key.
+        Json spec = cond.get("$near");
+        double lat = spec.get("lat").asNumber(0);
+        double lon = spec.get("long").asNumber(0);
+        double dist = spec.get("dist").asNumber(10000);
+        if (value.isNull() || meta.isNull()) return false;
+        std::string lonKey = key;
+        auto pos = lonKey.rfind("lat");
+        if (pos != std::string::npos)
+            lonKey.replace(pos, 3, "long");
+        Json itemLon = meta.getPath(lonKey);
+        if (itemLon.isNull()) return false;
+        return Query::distanceMeters(value.asNumber(0),
+                                     itemLon.asNumber(0), lat, lon) <= dist;
     }
     Json operand = cond.get(op);
     int cmp = compareValues(value, operand);
@@ -177,6 +202,20 @@ std::regex Query::makeRegex(const std::string& pattern,
     if (toLower(options).find('i') != std::string::npos)
         opts |= std::regex::icase;
     return std::regex(pattern, opts);
+}
+
+double Query::distanceMeters(double lat1, double lon1, double lat2,
+                             double lon2) {
+    constexpr double pi = 3.14159265358979323846;
+    auto rad = [](double deg) { return deg * pi / 180.0; };
+    constexpr double radius = 6371000.0; // mean Earth radius, meters
+    double dlat = rad(lat2 - lat1);
+    double dlon = rad(lon2 - lon1);
+    double a = std::sin(dlat / 2) * std::sin(dlat / 2) +
+               std::cos(rad(lat1)) * std::cos(rad(lat2)) *
+                   std::sin(dlon / 2) * std::sin(dlon / 2);
+    double c = 2 * std::atan2(std::sqrt(a), std::sqrt(1 - a));
+    return radius * c;
 }
 
 } // namespace metafs
