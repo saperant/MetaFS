@@ -375,17 +375,43 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
             throw Error(Errc::Invalid, "parent is not a folder");
         checkWrite(ctx, parent);
     }
-    // Check if an item with the same name already exists in this parent
-    // This prevents duplicate names in the same directory
+    // Overwrite handling (version chains): an existing item with the same
+    // name in the same parent is superseded by this write. Its revision is
+    // moved to trash (recoverable) but stays linked: the new item records
+    // "prior" (its predecessor's uid) and the old one "next" (successor).
+    std::string priorUid;
+    int64_t priorVersion = 0;
+    bool superseded = false;
+    
+    std::string mime = mimeIn.empty() ? guessMime(name) : mimeIn;
+    std::string hash = storage_->put(vol, data, size);
+    if (hash.empty()) throw Error(Errc::Io, "failed to store content");
+    auto existing = items_->getItem(vol, hash);
+    int64_t version = 1;
+    int64_t mtime = nowSec();
+    bool replaceInPlace = existing && !existing->deleted();
+    if (replaceInPlace) {
+        // dedup: same content already stored as a live item -> the write
+        // refreshes that item in place (version and chain are preserved)
+        version = existing->version();
+        priorUid = existing->meta().get("prior").asString("");
+        if (!priorUid.empty() && !validUid(priorUid)) priorUid.clear();
+    }
+    // find the item this write replaces (same name + parent, live)
     for (const auto& item : items_->allItems(vol, false)) {
-        Json meta = item.meta();
-        if (meta.get("name").asString() == name && 
-            meta.get("parent").asString() == parentUid) {
-            // Found duplicate name - move old item to trash first
-            // so it can be recovered if needed (inline itemRm logic)
+        Json m = item.meta();
+        if (m.get("name").asString() == name &&
+            m.get("parent").asString() == parentUid) {
+            if (item.uid() == hash) { replaceInPlace = true; break; }
+            priorUid = item.uid();
+            priorVersion = item.version();
+            superseded = true;
+            // move the replaced revision to trash, keeping it addressable
+            // (content storage is immutable; only purge removes content)
             Json oldMeta = item.meta();
             oldMeta.set("deleted", true);
             oldMeta.set("utime", static_cast<double>(nowSec()));
+            oldMeta.set("next", hash);
             Item updated(oldMeta);
             updated.setUid(item.uid());
             updated.setDeleted(true);
@@ -394,17 +420,7 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
             break;
         }
     }
-    
-    std::string mime = mimeIn.empty() ? guessMime(name) : mimeIn;
-    std::string hash = storage_->put(vol, data, size);
-    if (hash.empty()) throw Error(Errc::Io, "failed to store content");
-    auto existing = items_->getItem(vol, hash);
-    int64_t version = 1;
-    int64_t mtime = nowSec();
-    if (existing && !existing->deleted()) {
-        // dedup: same content already stored as an item -> bump version
-        version = existing->version() + 1;
-    }
+    if (!replaceInPlace && !priorUid.empty()) version = priorVersion + 1;
     Json meta = Json::makeObject();
     meta.set("uid", hash);
     meta.set("name", name);
@@ -416,6 +432,7 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     meta.set("mode", 0644);
     meta.set("owner", ctx.username);
     meta.set("version", static_cast<double>(version));
+    if (!priorUid.empty()) meta.set("prior", priorUid);
     int64_t t = nowSec();
     meta.set("otime", static_cast<double>(t));
     meta.set("ctime", static_cast<double>(t));
@@ -432,7 +449,7 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     // on-write thumbnail trigger: store a preview object and set thumb.*
     if (thumbs_) thumbs_->generateThumb(vol, item);
     // generalized trigger system (spec 1.1.3): content finalized
-    fireTrigger(existing && version > 1 ? "update" : "create", vol, item);
+    fireTrigger(replaceInPlace || superseded ? "update" : "create", vol, item);
     indexItemText(vol, item);
     return item.meta();
 }
@@ -716,6 +733,32 @@ bool AccessService::itemPurge(const AuthContext& ctx, const std::string& vol,
     checkWrite(ctx, item);
     // purge trigger (spec 1.1.3): item discharged entirely
     fireTrigger("purge", vol, item);
+    // version chains: splice neighbors around the purged revision so the
+    // chain stays navigable (the purged content is gone for good)
+    std::string prior = item.meta().get("prior").asString("");
+    std::string next = item.meta().get("next").asString("");
+    if (validUid(next)) {
+        auto succ = items_->getItem(vol, next);
+        if (succ) {
+            Json m = succ->meta();
+            if (validUid(prior)) m.set("prior", prior);
+            else m.remove("prior");
+            Item updated(m);
+            updated.setUid(next);
+            items_->upsertItem(vol, updated);
+        }
+    }
+    if (validUid(prior)) {
+        auto pred = items_->getItem(vol, prior);
+        if (pred) {
+            Json m = pred->meta();
+            if (validUid(next)) m.set("next", next);
+            else m.remove("next");
+            Item updated(m);
+            updated.setUid(prior);
+            items_->upsertItem(vol, updated);
+        }
+    }
     if (!item.isFolder() && !item.hash().empty())
         storage_->remove(vol, item.hash());
     fts_->remove(vol, uid);
@@ -855,6 +898,51 @@ Json AccessService::itemMove(const AuthContext& ctx, const std::string& vol,
     updated.setUid(uid);
     items_->upsertItem(vol, updated);
     return meta;
+}
+
+// Version chains (docs/personas.md P1 #8): every overwrite of a name
+// links the new revision to its predecessor via "prior" (and the old one
+// to its successor via "next"). All revisions stay content-addressable;
+// only "purge" removes content. This walks the chain from any revision:
+// forward to the head via "next", then back to the oldest via "prior",
+// returning an array of per-revision metadata, newest first.
+Json AccessService::itemVersions(const AuthContext& ctx, const std::string& vol,
+                                 const std::string& uid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, item);
+    // forward to the head revision (cycle-safe, tolerant of purged
+    // revisions: the head only advances to items that still exist)
+    std::set<std::string> seen;
+    std::string cur = uid;
+    std::string head = uid;
+    while (validUid(cur)) {
+        if (!seen.insert(cur).second) break;
+        auto it = items_->getItem(vol, cur);
+        if (!it) break;
+        head = cur;
+        std::string next = it->meta().get("next").asString("");
+        if (!validUid(next) || next == cur) break;
+        cur = next;
+    }
+    // collect the chain from head down to the oldest revision
+    std::vector<Json> revs;
+    cur = head;
+    seen.clear();
+    while (validUid(cur) && seen.insert(cur).second) {
+        auto it = items_->getItem(vol, cur);
+        if (!it) break;
+        checkRead(ctx, *it);
+        Json meta = it->meta();
+        meta.set("uid", cur);
+        revs.push_back(meta);
+        std::string prior = it->meta().get("prior").asString("");
+        if (!validUid(prior)) break;
+        cur = prior;
+    }
+    Json out = Json::makeArray();
+    for (const auto& r : revs) out.push(r);
+    return out;
 }
 // ---- maintenance --------------------------------------------------------
 Json AccessService::fsck(const AuthContext& ctx, const std::string& vol,

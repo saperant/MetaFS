@@ -142,6 +142,7 @@ void Cli::usage() {
            "  purge <uid>                           purge entirely\n"
            "  cp <uid> <new-name> [--parent <uid>] copy item (mcp)\n"
            "  dup                                   list duplicates (mdup)\n"
+           "  versions <uid>                         list revision chain\n"
            "  mkdir <name> [--parent <uid>]         create folder\n"
            "  fsck [data|metadata|hash]             check volume (mfsck)\n"
            "  fsinfo                                volume info (mfsinfo)\n"
@@ -211,6 +212,9 @@ int Cli::run(int argc, char** argv) {
                                       cargs.data());
         if (cmd == "dup") return cmdDup(static_cast<int>(cargs.size()),
                                         cargs.data());
+        if (cmd == "versions")
+            return cmdVersions(static_cast<int>(cargs.size()),
+                               cargs.data());
         if (cmd == "mkdir") return cmdMkdir(static_cast<int>(cargs.size()),
                                             cargs.data());
         if (cmd == "fsck") return cmdFsck(static_cast<int>(cargs.size()),
@@ -754,6 +758,33 @@ int Cli::cmdDup(int argc, char** argv) {
                 first = false;
             }
     }
+    return 0;
+}
+
+int Cli::cmdVersions(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "versions <uid> [-j]\n";
+        return 1;
+    }
+    bool json = hasFlag(args, "-j");
+    Json revs = api_->itemVersions(volume_, args[0]);
+    if (json) {
+        printItems(revs, false, true, "");
+        return 0;
+    }
+    for (const auto& r : revs.array()) {
+        std::cout << r.get("uid").asString() << "  v"
+                  << r.get("version").asInt(1);
+        std::string prior = r.get("prior").asString("");
+        if (!prior.empty()) std::cout << "  prior=" << prior;
+        std::string next = r.get("next").asString("");
+        if (!next.empty()) std::cout << "  next=" << next;
+        std::cout << "  size=" << r.get("size").asInt(0);
+        std::cout << "  name=" << r.get("name").asString();
+        std::cout << "\n";
+    }
+    std::cout << "total " << revs.size() << " revisions\n";
     return 0;
 }
 

@@ -64,6 +64,9 @@ public:
                             const std::string& newName) = 0;
     virtual Json itemMove(const std::string& vol, const std::string& uid,
                           const std::string& newParentUid) = 0;
+    // Version chains: revisions of a name, newest first (see personas P1 #8).
+    virtual Json itemVersions(const std::string& vol,
+                              const std::string& uid) = 0;
     virtual Json itemMkdir(const std::string& vol, const std::string& name,
                            const std::string& parentUid) = 0;
 

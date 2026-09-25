@@ -200,6 +200,8 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
     if (method == "item.move")
         return access_->itemMove(ctx, vol, args.get("uid").asString(),
                                  args.get("newParent").asString());
+    if (method == "item.versions")
+        return access_->itemVersions(ctx, vol, args.get("uid").asString());
     if (method == "item.mkdir")
         return access_->itemPutFolder(ctx, vol,
                                       args.get("parent").asString("0"),

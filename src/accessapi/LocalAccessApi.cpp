@@ -219,6 +219,11 @@ Json LocalAccessApi::itemMove(const std::string& vol, const std::string& uid,
     return access_->itemMove(ambientContext(), vol, uid, newParentUid);
 }
 
+Json LocalAccessApi::itemVersions(const std::string& vol,
+                                   const std::string& uid) {
+    return access_->itemVersions(ambientContext(), vol, uid);
+}
+
 Json LocalAccessApi::itemMkdir(const std::string& vol, const std::string& name,
                                const std::string& parentUid) {
     return access_->itemPutFolder(ambientContext(), vol, parentUid, name);

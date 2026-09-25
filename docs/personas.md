@@ -461,10 +461,22 @@ four personas at once.
    re-verifies content hashes (mismatches reported and skipped), fires
    `export`/`import` triggers, and is available through the full API
    surface (Local/Pg/Remote, RPC `archive.*`, CLI) [now].
-8. **First-class version chains** [gap]: `version` is bumped [now] but
-   history isn't navigable ("show me revision A of the bracket") — the CAD
-   and developer personas expect this. Consider keeping prior hashes
-   addressable since content storage is already immutable.
+8. **First-class version chains** [now] —
+   ~~`version` is bumped but history isn't navigable ("show me revision A
+   of the bracket"). Consider keeping prior hashes addressable since
+   content storage is already immutable.~~ **Landed**: overwriting a name
+   now links revisions into a navigable chain — the new item records
+   `prior` (its predecessor's uid) and the replaced one `next` (its
+   successor). Prior revisions move to trash (recoverable, hidden from
+   listings) but stay fully addressable: `get <prior-uid>` returns the
+   original bytes since content storage is immutable; only `purge`
+   removes content (and splices the chain around the purged revision so
+   it stays navigable). `version` derives from the replaced item (v1 →
+   v2 → v3 per name), identical-content re-puts refresh in place, and
+   content-addressing means a write that cycles back to old content
+   reuses that uid at a new version. Surfaced as `mfs versions <uid>`
+   (newest first, `-j` for JSON), `item.versions` RPC, and
+   `itemVersions` on the whole API surface.
 
 ### P2 — important for scale and multi-user
 

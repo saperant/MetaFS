@@ -91,6 +91,12 @@ public:
                     const std::string& uid, const std::string& newName);
     Json itemMove(const AuthContext& ctx, const std::string& vol,
                   const std::string& uid, const std::string& newParentUid);
+    // Version chains: all revisions of a name (see docs/personas.md P1 #8).
+    // Walks "next"/"prior" links from any revision; returns per-revision
+    // metadata, newest first. Prior revisions stay content-addressable
+    // (get by uid) until purged.
+    Json itemVersions(const AuthContext& ctx, const std::string& vol,
+                      const std::string& uid);
 
     // ---- maintenance ----
     Json fsck(const AuthContext& ctx, const std::string& vol,
