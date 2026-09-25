@@ -3,6 +3,7 @@
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
+#include "adapters/geo/GeonamesLookup.hpp"
 #include "core/usecases/AccessService.hpp"
 #include "core/usecases/AuthService.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
@@ -69,6 +70,8 @@ int main(int argc, char** argv) {
         auto thumbs = std::make_shared<metafs::ThumbService>(
             sqlite, storage, metafs::thumb::makeBuiltInThumbGenerator());
         access->setThumbService(thumbs);
+        access->setGeoLookup(
+            metafs::geo::makeGeonamesLookup(root + "/cities500.txt"));
         auto auth = std::make_shared<metafs::AuthService>(authenticator,
                                                            sqlite, crypto);
         metafs::RpcServer server(access, auth, bind, port);

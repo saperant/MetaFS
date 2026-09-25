@@ -1,6 +1,7 @@
 #include "accessapi/LocalAccessApi.hpp"
 
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/geo/GeonamesLookup.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
 #include "core/usecases/ThumbService.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
@@ -62,6 +63,11 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     auto thumbs = std::make_shared<ThumbService>(
         items_, storage_, thumb::makeBuiltInThumbGenerator());
     access_->setThumbService(thumbs);
+    // Location lookup (spec quickreference "Location/GPS"): a cities500
+    // dump at <root>/cities500.txt when present, built-in fallback cities
+    // otherwise.
+    access_->setGeoLookup(geo::makeGeonamesLookup(storageRoot_ +
+                                                  "/cities500.txt"));
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);

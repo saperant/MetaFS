@@ -632,6 +632,79 @@ Json termToQuery(const std::string& term) {
         q.set("fts", rest);
         return q;
     }
+    // location special key (spec quickreference "Location/GPS"):
+    //   location:Berlin                  -> city, default 10km range
+    //   location:city=Berlin,dist=200km  -> explicit city + range
+    //   location:lat=40,long=7           -> raw coordinates
+    //   location:                        -> any item with location info
+    if (key == "location") {
+        std::string body = rest;
+        // strip the separator if present (":" or "=")
+        if (!body.empty() && (body[0] == ':' || body[0] == '='))
+            body = body.substr(1);
+        std::string city, country, latStr, longStr, distStr;
+        bool bare = true;
+        // comma-separated k=v pairs (or a bare city name)
+        std::vector<std::string> parts;
+        std::string cur;
+        for (char c : body) {
+            if (c == ',') {
+                parts.push_back(cur);
+                cur.clear();
+            } else {
+                cur.push_back(c);
+            }
+        }
+        parts.push_back(cur);
+        for (const auto& part : parts) {
+            auto eq = part.find('=');
+            if (eq == std::string::npos) continue;
+            std::string k = part.substr(0, eq);
+            std::string v = part.substr(eq + 1);
+            bare = false;
+            if (k == "city") city = v;
+            else if (k == "country") country = v;
+            else if (k == "lat") latStr = v;
+            else if (k == "long") longStr = v;
+            else if (k == "dist") distStr = v;
+        }
+        if (bare && !body.empty()) city = body;
+        if (city.empty() && latStr.empty()) {
+            // "location:" -> any item that has coordinates
+            Json q = Json::makeObject();
+            Json cond = Json::makeObject();
+            cond.set("$exists", 1);
+            q.set("location.lat", cond);
+            return q;
+        }
+        Json loc = Json::makeObject();
+        if (!latStr.empty()) {
+            // raw coordinates: emit a $near query directly
+            Json near = Json::makeObject();
+            Json coord = Json::makeObject();
+            coord.set("lat", parseSmartValue(latStr));
+            coord.set("long", parseSmartValue(longStr));
+            double meters = 10000;
+            if (!distStr.empty()) parseDistance(distStr, meters);
+            coord.set("dist", meters);
+            near.set("$near", coord);
+            Json q = Json::makeObject();
+            q.set("location.lat", near);
+            return q;
+        }
+        // city form: resolved server-side by AccessService (coordinates
+        // come from the geo lookup, not from the client)
+        loc.set("city", city);
+        if (!country.empty()) loc.set("country", country);
+        double meters = 10000; // spec default: 10km
+        if (!distStr.empty() && !parseDistance(distStr, meters)) {
+            meters = 10000;
+        }
+        loc.set("dist", meters);
+        Json q = Json::makeObject();
+        q.set("location", loc);
+        return q;
+    }
     // range / about / smart value
     return smartExpressionQuery(key, rest);
 }
