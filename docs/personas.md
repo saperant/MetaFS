@@ -414,13 +414,19 @@ four personas at once.
 
 ### P1 — strong differentiators
 
-4. **Trigger/plugin system** [spec, programming guide] — enables the
-   reactive agent, watch folders, and external indexers without core
-   changes. The port/adapter architecture is already shaped for it.
-   **Landed for extraction**: extractors are plugins (core port +
-   registry + built-in + external commands), triggered on write and on
-   `mfs extract` [now]; generalizing beyond extraction (watch folders,
-   notifiers) remains [spec].
+4. **Trigger/plugin system** [now] — enables the reactive agent, watch
+   folders, and external indexers without core changes. The port/adapter
+   architecture is already shaped for it. **Landed for extraction**:
+   extractors are plugins (core port + registry + built-in + external
+   commands), triggered on write and on `mfs extract` [now].
+   **Generalized trigger system landed**: `Trigger` port +
+   `TriggerService` (spec programming guide 1.1) fires item events
+   (`create`, `update`, `meta`, `open`, `mkdir`, `delete`, `undelete`,
+   `purge`) and volume events (`init`, `fsck`, `fsinfo`, `format`) at
+   plugins, with per-trigger failure isolation; external-command
+   plugins from `<root>/triggers.json` (like extractors.json); manual
+   fire + listing via `mfs trigger [handler] [event] [uid]` (upstream
+   `mtrigger`) [now].
    Related small fix: ~~wire `parseRelativeDate` into `termToQuery`~~
    **fixed**: relative and absolute dates now work on any `*time`/
    `*date` key in `find` and `meta` [now].

@@ -78,6 +78,14 @@ public:
     virtual Json itemExtract(const std::string& vol, bool all,
                              const std::vector<std::string>& uids) = 0;
 
+    // ---- triggers ----
+    // Manual fire (spec handbook: mtrigger [handler] [trigger] [uid]).
+    // Returns a report { "fired": n, "errors": [...] }.
+    virtual Json itemTrigger(const std::string& vol, const std::string& handler,
+                             const std::string& event,
+                             const std::string& uid) = 0;
+    // Registered triggers listing (mtrigger / fsinfo "triggers").
+    virtual Json triggersReport() = 0;
     // ---- thumbnails ----
     // Stream the item's thumbnail PNG to a sink, generating it lazily when
     // the item has none yet. Returns false for non-image items.

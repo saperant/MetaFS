@@ -412,6 +412,20 @@ bool RemoteAccessApi::itemThumb(
     return true;
 }
 
+Json RemoteAccessApi::itemTrigger(const std::string& vol,
+                                  const std::string& handler,
+                                  const std::string& event,
+                                  const std::string& uid) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("handler", handler);
+    args.set("event", event);
+    args.set("uid", uid);
+    return call("item.trigger", args);
+}
+Json RemoteAccessApi::triggersReport() {
+    return call("triggers.report", Json::makeObject());
+}
 Json RemoteAccessApi::itemThumbs(const std::string& vol, bool all,
                                   const std::vector<std::string>& uids) {
     Json args = Json::makeObject();

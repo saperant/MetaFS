@@ -2,6 +2,8 @@
 
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
+#include "adapters/triggers/CommandTriggers.hpp"
+#include "core/usecases/TriggerService.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
 #include "core/usecases/ThumbService.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
@@ -68,6 +70,13 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     // otherwise.
     access_->setGeoLookup(geo::makeGeonamesLookup(storageRoot_ +
                                                   "/cities500.txt"));
+    // Generalized trigger system (spec programming guide 1.1):
+    // external-command plugins from <root>/triggers.json.
+    auto triggers = std::make_shared<TriggerService>();
+    for (auto& t : trigger::loadCommandTriggers(storageRoot_ +
+                                                "/triggers.json"))
+        triggers->registerTrigger(t);
+    access_->setTriggerService(triggers);
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);
@@ -235,6 +244,15 @@ bool LocalAccessApi::itemThumb(
     return access_->itemThumb(ambientContext(), vol, uid, sink);
 }
 
+Json LocalAccessApi::itemTrigger(const std::string& vol,
+                                const std::string& handler,
+                                const std::string& event,
+                                const std::string& uid) {
+    return access_->itemTrigger(ambientContext(), vol, handler, event, uid);
+}
+Json LocalAccessApi::triggersReport() {
+    return access_->triggersReport();
+}
 Json LocalAccessApi::itemThumbs(const std::string& vol, bool all,
                                  const std::vector<std::string>& uids) {
     return access_->itemThumbs(ambientContext(), vol, all, uids);

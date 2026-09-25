@@ -10,6 +10,7 @@
 #include "core/ports/db/ItemRepository.hpp"
 #include "core/ports/storage/Storage.hpp"
 #include "core/usecases/ExtractionService.hpp"
+#include "core/usecases/TriggerService.hpp"
 #include "core/usecases/ThumbService.hpp"
 
 #include <cstdint>
@@ -105,6 +106,20 @@ public:
     Json itemExtract(const AuthContext& ctx, const std::string& vol, bool all,
                      const std::vector<std::string>& uids);
 
+    // ---- triggers (spec programming guide 1.1) ----
+    // Attach a TriggerService to fire item/volume events (update, create,
+    // mkdir, meta, delete, undelete, purge, open) at registered plugins.
+    // Without one, no events fire (the trigger system is optional).
+    void setTriggerService(std::shared_ptr<TriggerService> triggers);
+    // Manual fire (spec handbook: mtrigger [handler] [trigger] [uid]):
+    // dispatch one event to a named trigger (or all) on an item or the
+    // volume. Returns a report { "fired": n, "errors": [...] }.
+    Json itemTrigger(const AuthContext& ctx, const std::string& vol,
+                     const std::string& handler, const std::string& event,
+                     const std::string& uid);
+    // Registered triggers listing (mtrigger / fsinfo "triggers").
+    Json triggersReport() const;
+
     // ---- location (spec quickreference "Location/GPS") ----
     // Attach a GeoLookup to resolve `location.city` (and optionally
     // `location.country`) to `location.lat`/`location.long` coordinates
@@ -155,6 +170,10 @@ private:
     std::shared_ptr<ExtractionService> extraction_;
     std::shared_ptr<ThumbService> thumbs_;
     std::shared_ptr<geo::GeoLookup> geo_;
+    std::shared_ptr<TriggerService> triggers_;
+    void fireTrigger(const std::string& event, const std::string& vol,
+                     const Item& item,
+                     const std::vector<std::string>& keys = {});
     Json expandLocationQuery(const Json& query) const;
 };
 

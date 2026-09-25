@@ -7,6 +7,7 @@ add_library(metafs_core
   core/usecases/AuthService.cpp
   core/usecases/ExtractionService.cpp
   core/usecases/ThumbService.cpp
+  core/usecases/TriggerService.cpp
 )
 target_include_directories(metafs_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
 metafs_warnings(metafs_core)
@@ -89,6 +90,14 @@ if(METAFS_HAVE_ZLIB)
 endif()
 metafs_warnings(metafs_thumbs)
 
+# External-command trigger plugins (spec programming guide 1.1)
+add_library(metafs_triggers
+  adapters/triggers/CommandTriggers.cpp
+)
+target_include_directories(metafs_triggers PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(metafs_triggers PUBLIC metafs_core)
+metafs_warnings(metafs_triggers)
+
 # Geonames lookup (GeoLookup port: cities500-style TSV dump)
 add_library(metafs_geo
   adapters/geo/GeonamesLookup.cpp
@@ -107,7 +116,7 @@ target_include_directories(metafs_accessapi PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_accessapi
   PUBLIC metafs_core metafs_sqlitedb metafs_localstorage
          metafs_opensslcrypto metafs_sqlauth metafs_extractors metafs_thumbs
-         metafs_geo)
+         metafs_geo metafs_triggers)
 metafs_warnings(metafs_accessapi)
 
 # PostgreSQL Access API
