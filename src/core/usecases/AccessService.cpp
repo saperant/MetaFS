@@ -60,6 +60,10 @@ void AccessService::setExtractionService(
     extraction_ = std::move(extraction);
 }
 
+void AccessService::setThumbService(std::shared_ptr<ThumbService> thumbs) {
+    thumbs_ = std::move(thumbs);
+}
+
 Json AccessService::itemExtract(const AuthContext& ctx, const std::string& vol,
                                 bool all, const std::vector<std::string>& uids) {
     requireVolume(vol);
@@ -68,6 +72,33 @@ Json AccessService::itemExtract(const AuthContext& ctx, const std::string& vol,
     if (!extraction_)
         throw Error(Errc::Invalid, "no extraction service configured");
     return extraction_->extractVolumeItems(vol, all, uids);
+}
+
+bool AccessService::itemThumb(
+    const AuthContext& ctx, const std::string& vol, const std::string& uid,
+    const std::function<void(const uint8_t*, int64_t)>& sink) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, item);
+    if (item.isFolder()) throw Error(Errc::Invalid, "item is a folder");
+    if (!thumbs_)
+        throw Error(Errc::Invalid, "no thumbnail service configured");
+    std::string thumbHash = thumbs_->ensureThumb(vol, item);
+    if (thumbHash.empty())
+        return false;  // not a decodable image
+    int64_t total = storage_->copyTo(vol, thumbHash, sink);
+    if (total < 0) throw Error(Errc::Io, "failed to read thumbnail");
+    return true;
+}
+
+Json AccessService::itemThumbs(const AuthContext& ctx, const std::string& vol,
+                               bool all, const std::vector<std::string>& uids) {
+    requireVolume(vol);
+    if (!ctx.isAdmin)
+        throw Error(Errc::Permission, "thumbnails require admin");
+    if (!thumbs_)
+        throw Error(Errc::Invalid, "no thumbnail service configured");
+    return thumbs_->thumbVolumeItems(vol, all, uids);
 }
 bool AccessService::validVolumeName(const std::string& name) {
     if (name.empty() || name.size() > 64) return false;
@@ -277,8 +308,10 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     // patches into the freshly stored metadata before indexing
     if (extraction_ && extraction_->extractItem(vol, item) > 0)
         meta = item.meta();
+    // on-write thumbnail trigger: store a preview object and set thumb.*
+    if (thumbs_) thumbs_->generateThumb(vol, item);
     indexItemText(vol, item);
-    return meta;
+    return item.meta();
 }
 bool AccessService::itemGetContent(
     const AuthContext& ctx, const std::string& vol, const std::string& uid,

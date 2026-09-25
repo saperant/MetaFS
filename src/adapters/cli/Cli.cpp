@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -136,7 +137,8 @@ void Cli::usage() {
            "  mkdir <name> [--parent <uid>]         create folder\n"
            "  fsck [data|metadata|hash]             check volume (mfsck)\n"
            "  fsinfo                                volume info (mfsinfo)\n"
-           "  extract <uid>... | --all              re-run metadata extractors\n"
+           "  extract <uid>... | --all              re-run metadata extractors\n"           "  thumb <uid> <dst-path>                export thumbnail PNG\n"
+           "  thumb --regenerate <uid>... | --all    re-generate thumbnails\n"
            "  hist <key> [range] [buckets]          histogram (mfind -H)\n"
            "  login <username>                     authenticate (network)\n"
            "  users                                 list users\n";
@@ -206,6 +208,8 @@ int Cli::run(int argc, char** argv) {
                                               cargs.data());
         if (cmd == "extract") return cmdExtract(static_cast<int>(cargs.size()),
                                                 cargs.data());
+        if (cmd == "thumb") return cmdThumb(static_cast<int>(cargs.size()),
+                                           cargs.data());
         if (cmd == "hist") return cmdHist(static_cast<int>(cargs.size()),
                                          cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
@@ -647,6 +651,55 @@ int Cli::cmdExtract(int argc, char** argv) {
     }
     Json report = api_->itemExtract(volume_, all, uids);
     std::cout << report.dumpPretty();
+    return 0;
+}
+
+int Cli::cmdThumb(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "thumb <uid> <dst-path> | thumb --regenerate <uid>... | --all\n";
+        return 1;
+    }
+    if (args[0] == "--regenerate" || args[0] == "--all") {
+        bool all = args[0] == "--all" || (args.size() > 1 && args[1] == "--all");
+        std::vector<std::string> uids;
+        for (size_t i = (args[0] == "--regenerate" ? 1 : 1); i < args.size(); ++i) {
+            if (args[i] == "--all") continue;
+            if (args[i].rfind("--", 0) == 0) {
+                std::cerr << "thumb: unknown option " << args[i] << "\n";
+                return 1;
+            }
+            uids.push_back(args[i]);
+        }
+        if (!all && uids.empty()) {
+            std::cerr << "thumb --regenerate <uid>... | --all\n";
+            return 1;
+        }
+        Json report = api_->itemThumbs(volume_, all, uids);
+        std::cout << report.dumpPretty();
+        return report.get("errors").size() > 0 ? 1 : 0;
+    }
+    if (args.size() < 2) {
+        std::cerr << "thumb <uid> <dst-path>\n";
+        return 1;
+    }
+    const std::string& uid = args[0];
+    const std::string& dst = args[1];
+    std::ofstream f(dst, std::ios::binary);
+    if (!f) {
+        std::cerr << "thumb: cannot open " << dst << "\n";
+        return 1;
+    }
+    bool ok = api_->itemThumb(volume_, uid,
+                              [&f](const uint8_t* p, int64_t n) {
+                                  f.write(reinterpret_cast<const char*>(p),
+                                          static_cast<std::streamsize>(n));
+                              });
+    f.close();
+    if (!ok) {
+        std::cerr << "thumb: no thumbnail for " << uid << "\n";
+        return 1;
+    }
     return 0;
 }
 

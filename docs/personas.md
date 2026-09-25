@@ -40,8 +40,8 @@ Implemented today **[now]**:
 * Trash (rm → trash → undelete/purge), dedup via content hash, multi-user
   with PBKDF2 auth and **enforced** per-item `mode` bits
 
-Specified but not implemented **[spec]**: metadata-extraction handlers
-(image/EXIF, PDF, ODF, audio, video), thumbnails, Geonames/location queries,
+Specified but not implemented **[spec]**: full metadata-extraction coverage
+(ODF, video, EXIF beyond dimensions), Geonames/location queries,
 semantic feeds (entities, timings, topics), marc archives, trigger/plugin
 system, aggregation pipeline, cloud analysis services.
 
@@ -125,8 +125,8 @@ tags or course metadata [now].
 
 **Gaps for this persona**: PDF text extraction isn't implemented, so `fts`
 won't hit lecture PDFs until the PDF handler lands [spec]; no saved
-searches/smart folders ("my week-6 view") [gap]; no thumbnails for slide
-decks [spec].
+searches/smart folders ("my week-6 view") [gap]. Thumbnails exist for
+images [now] but not for slide decks / PDF page previews [gap].
 
 ## Persona 3 — The Researcher ("Papers, data, code, lab notebooks")
 
@@ -249,7 +249,8 @@ STL exports [now]. `dup` across a whole project finds the model exported
 twice under different names [now].
 
 **Gaps for this persona**: this is the persona *most* hurt by missing
-handlers — no STEP/STL/thumbnail/render preview extraction [spec]; histogram
+handlers — no STEP/STL/render preview extraction [spec] (image
+thumbnails landed [now], but CAD formats remain); histogram
 over `part:` would be their primary inventory view (implemented for scalar
 keys [now], but without extracted CAD metadata there's little to
 histogram); no assembly/link graph (which STEP references which part) [gap].
@@ -293,9 +294,10 @@ automatic-extraction part *better today* — but at the cost of their data
 living in someone else's silo, original quality compressed, no tax
 documents, and no export. For a self-hosted alternative the honest verdict
 is: MetaFS's foundation is stronger than any self-hosted photo tool's
-(most store metadata in sidecar files that break on move), but until
-handlers + thumbnails + a web gallery land, this persona is served by the
-foundation only, not the experience.
+(most store metadata in sidecar files that break on move). With the
+thumbnail pipeline and web gallery landed [now], the remaining blockers
+for this persona are full EXIF (dates, orientation) and a browsable UI
+on top of the REST routes.
 
 ## Persona 7 — The Agentic AI ("I need a memory, not a filesystem")
 
@@ -395,6 +397,20 @@ four personas at once.
    resumable chunked upload remain [gap].)
 3. **Thumbnails (`thumb.*`) + a minimal web gallery** [spec]. The
    non-technical persona has no interface at all until this exists.
+   **Landed**: a thumbnail pipeline now runs like the extractors — a
+   `ThumbGenerator` port (core) + a built-in pure-C++ image handler
+   (PNG/JPEG/GIF decode, nearest-neighbor scale to 256px, PNG encode via
+   zlib) [now]. Thumbnails are stored as ordinary content objects
+   (content-addressed, deduplicated) and referenced via `thumb.hash`,
+   `thumb.width`, `thumb.height`, `thumb.src` metadata, generated
+   **on every image write**, lazily on first request, or manually via
+   `mfs thumb --regenerate <uid>|--all`. Surfaced through the whole
+   stack: `GET /{volume}/thumb/{uid}` (PNG), `GET /{volume}/gallery`
+   (image items + thumb refs, `?limit=`), `item.thumb`/`item.thumbs`
+   RPC methods, and `mfs thumb <uid> <dst>`; browsers can authenticate
+   `<img>` requests via `?token=<jwt>` [now]. Still missing: video
+   poster frames, WebP/HEIC, and cropping/pad-to-square for a pretty
+   grid [gap].
 
 ### P1 — strong differentiators
 
@@ -457,6 +473,8 @@ researcher's work) MetaFS is *usable today* and already better than the
 alternatives. For media-centric personas (family, CAD, parts of the
 researcher's and student's work) the value is real but latent — it
 materializes only when extraction handlers, web content access, and
-thumbnails land. The recommendation is therefore: **before any further
-breadth, ship handlers + web upload/stream + thumbnails**; everything else
-in this document is compounding on top of those three.
+thumbnails land — **all three of which have now shipped** (extraction
+plugin framework with on-write triggers, web upload/stream routes, and
+the thumbnail pipeline + gallery). The P0 baseline is done; the next
+compounding steps are the P1 items: recursive import/export (#6),
+location queries (#5), and the generalized trigger system (#4).

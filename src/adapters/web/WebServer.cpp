@@ -321,6 +321,67 @@ int WebServer::routeDelete(const std::string& vol, const std::string& uid,
     return ok ? 200 : 400;
 }
 
+int WebServer::routeThumb(const std::string& vol, const std::string& uid,
+                           std::string& out, std::string& contentType) {
+    std::string png;
+    bool ok = api_->itemThumb(
+        vol, uid, [&png](const uint8_t* p, int64_t n) {
+            png.append(reinterpret_cast<const char*>(p),
+                       static_cast<size_t>(n));
+        });
+    if (!ok) {
+        Json body = Json::makeObject();
+        body.set("status", 404);
+        body.set("error", "no thumbnail for this item");
+        out = body.dump();
+        contentType = "application/json";
+        return 404;
+    }
+    out = std::move(png);
+    contentType = "image/png";
+    return 200;
+}
+
+int WebServer::routeGallery(const std::string& vol, const std::string& query,
+                            std::string& out) {
+    // find image items with a thumbnail; optional ?limit=n
+    int64_t limit = -1;
+    std::string q = urlDecode(query);
+    if (q.rfind("limit=", 0) == 0) {
+        try {
+            limit = std::stoll(q.substr(6));
+        } catch (const std::exception&) {
+        }
+    }
+    Json find = Json::makeObject();
+    Json mimeCond = Json::makeObject();
+    mimeCond.set("$regex", Json("^image/"));
+    find.set("mime", mimeCond);
+    Json hits = api_->itemFind(vol, find, "mtime", true, 0, limit);
+    Json results = Json::makeArray();
+    int64_t added = 0;
+    for (const auto& h : hits.array()) {
+        if (!h.getPath("thumb.hash").isString()) continue;
+        Json entry = Json::makeObject();
+        entry.set("uid", h.get("uid"));
+        entry.set("name", h.get("name"));
+        entry.set("mime", h.get("mime"));
+        entry.set("mtime", h.get("mtime"));
+        entry.set("width", h.getPath("image.width"));
+        entry.set("height", h.getPath("image.height"));
+        entry.set("thumb", h.getPath("thumb"));
+        results.push(entry);
+        ++added;
+        if (limit > 0 && added >= limit) break;
+    }
+    Json body = Json::makeObject();
+    body.set("status", 0);
+    body.set("count", Json(static_cast<double>(added)));
+    body.set("results", results);
+    out = body.dump();
+    return 200;
+}
+
 int WebServer::routeExtract(const std::string& vol, const std::string& what,
                              std::string& out) {
     bool all = what == "--all" || what == "all";
@@ -453,6 +514,13 @@ int WebServer::handle(const std::string& method, const std::string& path,
             if (method == "POST")
                 return routeExtract(segs[0], segs[2], out);
         }
+        if (segs.size() >= 3 && segs[1] == "thumb") {
+            if (method == "GET" || method == "HEAD")
+                return routeThumb(segs[0], segs[2], out, contentType);
+        }
+        if (segs.size() == 2 && segs[1] == "gallery") {
+            if (method == "GET") return routeGallery(segs[0], cleanQuery, out);
+        }
         if (segs.size() == 1 && cleanPath.back() == '/') {
             return routeDatasets(segs[0], out);
         }
@@ -543,9 +611,19 @@ void WebServer::serve() {
         while (!rangeHeader.empty() &&
                std::isspace(static_cast<unsigned char>(rangeHeader.back())))
             rangeHeader.pop_back();
-        // enforce auth on /{volume} routes (security plan §1)
+        // enforce auth on /{volume} routes (security plan §1); browsers
+        // cannot set the Authorization header on <img> tags, so the token
+        // may also arrive as ?token=<jwt> in the query string
+        std::string authHeaderWithQuery = authHeader;
+        if (query.rfind("token=", 0) == 0) {
+            std::string tok = query.substr(6);
+            size_t amp = tok.find('&');
+            if (amp != std::string::npos) tok = tok.substr(0, amp);
+            if (!tok.empty())
+                authHeaderWithQuery = "Bearer " + tok;
+        }
         bool authRequired = path.rfind("/auth/", 0) != 0;
-        if (authRequired && !checkAuth(authHeader)) {
+        if (authRequired && !checkAuth(authHeaderWithQuery)) {
             respond(fd, 401, "{\"status\":401,\"error\":\"unauthorized\"}",
                     "application/json");
             ::close(fd);

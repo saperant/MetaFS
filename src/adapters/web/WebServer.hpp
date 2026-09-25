@@ -30,6 +30,8 @@ inline std::vector<std::string>& noExtraHeaders() {
 //   POST /{volume}/meta/{uid}     -> patch metadata (JSON body)
 //   POST /{volume}/mkdir/{name}?parent={uid} -> create folder
 //   POST /{volume}/extract/{uid}|--all      -> run extractors
+//   GET  /{volume}/thumb/{uid}     -> thumbnail PNG (lazy generation)
+//   GET  /{volume}/gallery?limit=n -> image gallery (thumb.src refs)
 //   DELETE /{volume}/files/{uid}  -> trash item
 //   POST /auth/login             -> {username, password} -> JWT
 //   POST /auth/register
@@ -75,6 +77,12 @@ private:
                    const std::string& query, std::string& out);
     int routeDelete(const std::string& vol, const std::string& uid,
                     std::string& out);
+    // Streams the item's thumbnail PNG (generated lazily) into out.
+    int routeThumb(const std::string& vol, const std::string& uid,
+                   std::string& out, std::string& contentType);
+    // Image gallery: find image items with a thumbnail, sorted by mtime.
+    int routeGallery(const std::string& vol, const std::string& query,
+                     std::string& out);
     int routeExtract(const std::string& vol, const std::string& what,
                      std::string& out);
     bool checkAuth(const std::string& authHeader);

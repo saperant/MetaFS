@@ -9,6 +9,7 @@
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "adapters/web/Jwt.hpp"
 #include "adapters/web/WebServer.hpp"
+#include "adapters/thumbs/BuiltInThumbs.hpp"
 #include "core/entities/Item.hpp"
 #include "core/usecases/AccessService.hpp"
 #include "core/usecases/AuthService.hpp"
@@ -727,6 +728,84 @@ TEST(web_content_and_write_routes) {
     // missing item -> 400 (Error mapped)
     st = server.handle("GET", "/alpha/files/deadbeef", "", "", out, ct);
     CHECK_EQ(st, 400);
+}
+
+TEST(web_thumb_and_gallery_routes) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+    WebServer server(api, "127.0.0.1", 0);
+    api->authRegister("alice", "password123", true);
+    api->volumeCreate("alpha");
+
+    // build a small valid PNG (8x4 RGBA) via the built-in generator
+    auto gen = thumb::makeBuiltInThumbGenerator();
+    thumb::Image img;
+    img.width = 8;
+    img.height = 4;
+    img.rgba.assign(8 * 4 * 4, 0);
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 8; ++x) {
+            size_t i = (y * 8 + x) * 4;
+            img.rgba[i] = 0xFF;
+            img.rgba[i + 3] = 0xFF;
+        }
+    std::vector<uint8_t> png;
+    CHECK(gen->encodePng(img, png));
+    std::string payload(png.begin(), png.end());
+
+    std::string out, ct;
+    int st = server.handle("PUT", "/alpha/files/photo.png?parent=0", "",
+                           payload, out, ct);
+    CHECK_EQ(st, 200);
+    Json up = Json::parse(out);
+    std::string uid = up.get("uid").asString();
+    CHECK(!uid.empty());
+
+    // thumbnail route: PNG bytes, generated on write
+    st = server.handle("GET", "/alpha/thumb/" + uid, "", "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK_EQ(ct, std::string("image/png"));
+    CHECK_EQ(out.size() > 8, true);
+    CHECK_EQ((unsigned char)out[0], 0x89);
+    CHECK_EQ((unsigned char)out[1], 0x50);
+
+    // metadata carries thumb.* keys
+    st = server.handle("GET", "/alpha/meta/" + uid, "", "", out, ct);
+    CHECK_EQ(st, 200);
+    Json meta = Json::parse(out).get("result");
+    CHECK(meta.getPath("thumb.hash").isString());
+    CHECK_EQ(meta.getPath("thumb.src").asString(""),
+             std::string("/alpha/thumb/" + uid));
+
+    // gallery: one image entry with thumb refs
+    st = server.handle("GET", "/alpha/gallery", "", "", out, ct);
+    CHECK_EQ(st, 200);
+    Json gal = Json::parse(out);
+    CHECK_EQ(gal.get("count").asInt(0), 1);
+    CHECK_EQ(gal.get("results").size(), size_t(1));
+    if (gal.get("results").size() == 1) {
+        Json entry = gal.get("results").array()[0];
+        CHECK_EQ(entry.get("uid").asString(), uid);
+        CHECK_EQ(entry.getPath("thumb.src").asString(""),
+                 std::string("/alpha/thumb/" + uid));
+    }
+
+    // gallery limit
+    st = server.handle("GET", "/alpha/gallery?limit=0", "", "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK_EQ(Json::parse(out).get("count").asInt(-1), 0);
+
+    // non-image items have no thumbnail -> 404
+    st = server.handle("PUT", "/alpha/files/note.txt?parent=0", "", "hi",
+                       out, ct);
+    CHECK_EQ(st, 200);
+    std::string txtUid = Json::parse(out).get("uid").asString();
+    st = server.handle("GET", "/alpha/thumb/" + txtUid, "", "", out, ct);
+    CHECK_EQ(st, 404);
 }
 
 TEST(web_auth_required_on_volume_routes) {

@@ -217,6 +217,31 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
                                     uids);
     }
 
+    if (method == "item.thumb") {
+        std::string data;
+        bool ok = access_->itemThumb(
+            ctx, vol, args.get("uid").asString(),
+            [&data](const uint8_t* p, int64_t n) {
+                data.append(reinterpret_cast<const char*>(p),
+                            static_cast<size_t>(n));
+            });
+        if (!ok) {
+            Json out = Json::makeObject();
+            out.set("ok", false);
+            return out;
+        }
+        static crypto::OpenSslCrypto b64;
+        return Json(b64.base64Encode(data));
+    }
+    if (method == "item.thumbs") {
+        Json uidJson = args.get("uids");
+        std::vector<std::string> uids;
+        if (uidJson.isArray())
+            for (const auto& u : uidJson.array())
+                if (u.isString()) uids.push_back(u.asString());
+        return access_->itemThumbs(ctx, vol, args.get("all").asBool(false),
+                                   uids);
+    }
     throw Error(Errc::Invalid, "unknown method: " + method);
 }
 

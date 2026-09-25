@@ -211,10 +211,19 @@ Access content of an item:
 http://localhost:21080/alpha/files/20/91/80c98a48ad36ec29748eb84b72b7a6c4db9d93041ed8f1344bc2453c692b
 ```
 
-The thumbnail of the same item, as referenced in `thumb.src`:
+The thumbnail of the same item, as referenced in `thumb.src` (the flat
+uid form is also accepted; thumbnails are generated on write and
+lazily on first request):
 
 ```
 http://localhost:21080/alpha/thumb/20/91/80c98a48ad36ec29748eb84b72b7a6c4db9d93041ed8f1344bc2453c692b
+http://localhost:21080/alpha/thumb/80c98a48ad36ec29748eb84b72b7a6c4db9d93041ed8f1344bc2453c692b
+```
+
+A gallery listing (image items with `thumb.*` refs, newest first):
+
+```
+http://localhost:21080/alpha/gallery?limit=50
 ```
 
 ## 5. Authentication

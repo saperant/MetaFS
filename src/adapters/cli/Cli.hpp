@@ -33,6 +33,7 @@ private:
     int cmdFsck(int argc, char** argv);
     int cmdFsinfo(int argc, char** argv);
     int cmdExtract(int argc, char** argv);
+    int cmdThumb(int argc, char** argv);
     int cmdHist(int argc, char** argv);
     int cmdLogin(int argc, char** argv);
     int cmdUsers(int argc, char** argv);
