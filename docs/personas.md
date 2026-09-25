@@ -384,11 +384,15 @@ four personas at once.
    for full EXIF), and `mfs extract <uid>|--all` re-runs them on demand
    [now]. Still missing: EXIF date/orientation in the built-in image
    handler, video, and OCR [gap].
-2. **Web content streaming + write/upload routes** — the web layer is
-   read-only today: `GET /{volume}/files/{uid}` returns 501 and there is no
-   metadata-write or upload route [now-gap]. Blocks any web UI, any remote
-   gallery, and agent-driven uploads. Note upstream's REST was also
-   read-mostly; we should exceed it here.
+2. **Web content streaming + write/upload routes** — ~~the web layer is
+   read-only today~~ **landed**: `GET /{volume}/files/{uid}` streams
+   content binary-safe with the item's MIME type and single/suffix
+   `Range` support (206/416), `PUT /{volume}/files/{name}?parent=`
+   uploads raw bodies (extractors run on write), plus `POST .../meta/
+   {uid}` (JSON patch), `POST .../mkdir/{name}`, `DELETE .../files/{uid}`
+   (trash), and `POST .../extract/{uid}|--all` routes — all behind JWT
+   [now]. This exceeds upstream's read-mostly REST. (Multi-range and
+   resumable chunked upload remain [gap].)
 3. **Thumbnails (`thumb.*`) + a minimal web gallery** [spec]. The
    non-technical persona has no interface at all until this exists.
 

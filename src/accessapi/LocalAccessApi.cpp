@@ -114,6 +114,12 @@ bool LocalAccessApi::itemGet(const std::string& vol, const std::string& uid,
     return access_->itemGet(ambientContext(), vol, uid, dstPath);
 }
 
+bool LocalAccessApi::itemGetContent(
+    const std::string& vol, const std::string& uid,
+    const std::function<void(const uint8_t*, int64_t)>& sink) {
+    return access_->itemGetContent(ambientContext(), vol, uid, sink);
+}
+
 Json LocalAccessApi::itemMeta(const std::string& vol, const std::string& uid) {
     return access_->itemMeta(ambientContext(), vol, uid);
 }

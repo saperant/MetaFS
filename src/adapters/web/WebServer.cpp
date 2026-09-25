@@ -34,6 +34,8 @@ std::string statusText(int code) {
     case 401: return "Unauthorized";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
+    case 206: return "Partial Content";
+    case 416: return "Range Not Satisfiable";
     default: return "Internal Server Error";
     }
 }
@@ -44,9 +46,25 @@ void respond(int fd, int code, const std::string& body,
     out << "HTTP/1.1 " << code << " " << statusText(code) << "\r\n";
     out << "Content-Type: " << contentType << "\r\n";
     out << "Content-Length: " << body.size() << "\r\n";
+    out << "Accept-Ranges: bytes\r\n";
     out << "Connection: close\r\n\r\n";
     out << body;
     sendAll(fd, out.str());
+}
+
+// Response with extra headers (e.g. Content-Range) and binary-safe body.
+void respondFull(int fd, int code, const std::string& body,
+                 const std::string& contentType,
+                 const std::vector<std::string>& extraHeaders) {
+    std::ostringstream out;
+    out << "HTTP/1.1 " << code << " " << statusText(code) << "\r\n";
+    out << "Content-Type: " << contentType << "\r\n";
+    out << "Content-Length: " << body.size() << "\r\n";
+    out << "Accept-Ranges: bytes\r\n";
+    for (const auto& h : extraHeaders) out << h << "\r\n";
+    out << "Connection: close\r\n\r\n";
+    sendAll(fd, out.str());
+    if (!body.empty()) sendAll(fd, body);
 }
 
 // Percent-decode a URL component.
@@ -123,10 +141,10 @@ int WebServer::routeItems(const std::string& vol, const std::string& query,
     std::string q = urlDecode(query);
     if (!q.empty() && q[0] == '{') {
         Json::parse(q, filter);
-    } else {
-        filter = Json::makeObject();
     }
+    if (!filter.isObject()) filter = Json::makeObject();
     Json find = filter.get("find");
+    if (!find.isObject()) find = Json::makeObject();  // no filter = all items
     Json sort = filter.get("sort");
     std::string sortKey;
     bool descending = false;
@@ -157,23 +175,184 @@ int WebServer::routeItems(const std::string& vol, const std::string& query,
 }
 
 int WebServer::routeContent(const std::string& vol, const std::string& uid,
-                            std::string& out, std::string& contentType) {
-    (void)vol;
-    (void)uid;
-    (void)contentType;
-    // content is fetched via the Access API by the FUSE/CLI; the web layer
-    // delegates it as JSON descriptor (binary-safe transport tracked later)
+                            const std::string& rangeHeader, std::string& out,
+                            std::string& contentType, int64_t& contentLength,
+                            int64_t& rangeStart, int64_t& rangeEnd,
+                            int64_t& rangeTotal) {
+    // fetch metadata first (mime + size), then stream the content
+    Json meta = api_->itemMeta(vol, uid);
+    contentType = meta.get("mime").asString("application/octet-stream");
+    std::string data;
+    api_->itemGetContent(vol, uid,
+                        [&data](const uint8_t* p, int64_t n) {
+                            data.append(reinterpret_cast<const char*>(p),
+                                        static_cast<size_t>(n));
+                        });
+    int64_t total = static_cast<int64_t>(data.size());
+    contentLength = total;
+    rangeTotal = total;
+    rangeStart = -1;
+    rangeEnd = -1;
+
+    // single-range support (multi-range is rare; serve full instead)
+    if (!rangeHeader.empty() &&
+        rangeHeader.rfind("bytes=", 0) == 0) {
+        std::string spec = rangeHeader.substr(6);
+        size_t dash = spec.find('-');
+        if (dash != std::string::npos) {
+            bool hasStart = dash > 0;
+            bool hasEnd = dash + 1 < spec.size();
+            int64_t start = -1, end = -1;
+            try {
+                if (hasStart)
+                    start = std::stoll(spec.substr(0, dash));
+                if (hasEnd)
+                    end = std::stoll(spec.substr(dash + 1));
+            } catch (const std::exception&) {
+                start = end = -2;  // unparseable -> ignore range
+            }
+            if (start != -2) {
+                if (!hasStart && hasEnd) {
+                    // suffix range: last N bytes
+                    int64_t n = end;
+                    if (n > total) n = total;
+                    if (n < 0) n = 0;
+                    start = total - n;
+                    end = total - 1;
+                } else if (hasStart) {
+                    if (end < 0 || end >= total) end = total - 1;
+                }
+                if (start >= 0 && start < total && start <= end) {
+                    out = data.substr(static_cast<size_t>(start),
+                                      static_cast<size_t>(end - start + 1));
+                    contentLength = end - start + 1;
+                    rangeStart = start;
+                    rangeEnd = end;
+                    return 206;
+                }
+                Json body = Json::makeObject();
+                body.set("status", 416);
+                body.set("error", "range not satisfiable");
+                out = body.dump();
+                contentType = "application/json";
+                return 416;
+            }
+        }
+    }
+    out = std::move(data);
+    return 200;
+}
+
+int WebServer::routeUpload(const std::string& vol, const std::string& name,
+                           const std::string& query, const std::string& body,
+                           std::string& out) {
+    // parent from ?parent=<uid> (optional, default root "0")
+    std::string parent = "0";
+    std::string q = urlDecode(query);
+    if (q.rfind("parent=", 0) == 0 && q.size() > 7) parent = q.substr(7);
+    size_t amp = parent.find('&');
+    if (amp != std::string::npos) parent = parent.substr(0, amp);
+    Json meta = api_->itemPutData(
+        vol, name, parent, body.data(), body.size());
+    Json bodyOut = Json::makeObject();
+    bodyOut.set("status", 0);
+    bodyOut.set("uid", meta.get("uid").asString());
+    bodyOut.set("name", meta.get("name").asString());
+    bodyOut.set("size", meta.get("size"));
+    bodyOut.set("mime", meta.get("mime").asString());
+    out = bodyOut.dump();
+    return 200;
+}
+
+int WebServer::routeMetaGet(const std::string& vol, const std::string& uid,
+                             std::string& out) {
+    Json meta = api_->itemMeta(vol, uid);
     Json body = Json::makeObject();
-    body.set("status", 501);
-    body.set("error", "content streaming not implemented; use mfs get");
+    body.set("status", 0);
+    body.set("result", meta);
     out = body.dump();
-    return 501;
+    return 200;
+}
+
+int WebServer::routeMetaSet(const std::string& vol, const std::string& uid,
+                             const std::string& body, std::string& out) {
+    Json patch;
+    if (!Json::parse(body, patch) || !patch.isObject()) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "invalid JSON patch body");
+        out = err.dump();
+        return 400;
+    }
+    std::vector<std::string> removeKeys;
+    Json rm = patch.get("$remove");
+    if (rm.isArray())
+        for (const auto& k : rm.array())
+            if (k.isString()) removeKeys.push_back(k.asString());
+    Json meta = api_->itemMetaSet(vol, uid, patch, removeKeys);
+    Json bodyOut = Json::makeObject();
+    bodyOut.set("status", 0);
+    bodyOut.set("result", meta);
+    out = bodyOut.dump();
+    return 200;
+}
+
+int WebServer::routeMkdir(const std::string& vol, const std::string& name,
+                           const std::string& query, std::string& out) {
+    std::string parent = "0";
+    std::string q = urlDecode(query);
+    if (q.rfind("parent=", 0) == 0 && q.size() > 7) parent = q.substr(7);
+    size_t amp = parent.find('&');
+    if (amp != std::string::npos) parent = parent.substr(0, amp);
+    Json meta = api_->itemMkdir(vol, name, parent);
+    Json body = Json::makeObject();
+    body.set("status", 0);
+    body.set("uid", meta.get("uid").asString());
+    out = body.dump();
+    return 200;
+}
+
+int WebServer::routeDelete(const std::string& vol, const std::string& uid,
+                            std::string& out) {
+    bool ok = api_->itemRm(vol, uid);
+    Json body = Json::makeObject();
+    body.set("status", ok ? 0 : 1);
+    out = body.dump();
+    return ok ? 200 : 400;
+}
+
+int WebServer::routeExtract(const std::string& vol, const std::string& what,
+                             std::string& out) {
+    bool all = what == "--all" || what == "all";
+    std::vector<std::string> uids;
+    if (!all && !what.empty()) uids.push_back(what);
+    Json report = api_->itemExtract(vol, all, uids);
+    Json body = Json::makeObject();
+    body.set("status", 0);
+    body.set("result", report);
+    out = body.dump();
+    return 200;
 }
 
 int WebServer::handle(const std::string& method, const std::string& path,
                       const std::string& query, const std::string& bodyIn,
-                      std::string& out, std::string& contentType) {
+                      std::string& out, std::string& contentType,
+                      const std::string& rangeHeader,
+                      std::vector<std::string>& extraHeaders) {
+    const std::string& body = bodyIn;
     contentType = "application/json";
+    // tests may pass the query inside the path (serve-loop splits it);
+    // normalize here so both shapes work
+    std::string cleanPath = path;
+    std::string cleanQuery = query;
+    {
+        auto qpos = cleanPath.find('?');
+        if (qpos != std::string::npos) {
+            if (cleanQuery.empty())
+                cleanQuery = cleanPath.substr(qpos + 1);
+            cleanPath = cleanPath.substr(0, qpos);
+        }
+    }
     try {
         if (method == "POST" && path == "/auth/login") {
             Json creds;
@@ -216,18 +395,18 @@ int WebServer::handle(const std::string& method, const std::string& path,
             out = body.dump();
             return 200;
         }
-        if (method == "GET" && path == "/") {
+        if (method == "GET" && cleanPath == "/") {
             return routeVolumes(out);
         }
         // all /{volume}/... routes require JWT auth (security plan §1)
-        if (method == "GET" && path.size() > 1) {
+        if (method == "GET" && cleanPath.size() > 1) {
             // auth: the caller passes the token via Authorization header;
             // handle() itself is transport-agnostic so tests call it
             // directly. The serve loop enforces the header.
         }
         std::vector<std::string> segs;
         std::string cur;
-        for (char c : path) {
+        for (char c : cleanPath) {
             if (c == '/') {
                 if (!cur.empty()) segs.push_back(cur);
                 cur.clear();
@@ -237,18 +416,50 @@ int WebServer::handle(const std::string& method, const std::string& path,
         }
         if (!cur.empty()) segs.push_back(cur);
         if (segs.size() >= 2 && segs[1] == "items") {
-            return routeItems(segs[0], query, out);
+            return routeItems(segs[0], cleanQuery, out);
         }
         if (segs.size() >= 3 && segs[1] == "files") {
-            return routeContent(segs[0], segs[2], out, contentType);
+            if (method == "GET" || method == "HEAD") {
+                contentType = "application/octet-stream";
+                int64_t len = 0, rs = -1, re = -1, rt = 0;
+                int status = routeContent(segs[0], segs[2], rangeHeader, out,
+                                         contentType, len, rs, re, rt);
+                if (status == 206 && rs >= 0)
+                    extraHeaders.push_back("Content-Range: bytes " +
+                                           std::to_string(rs) + "-" +
+                                           std::to_string(re) + "/" +
+                                           std::to_string(rt));
+                return status;
+            }
+            if (method == "DELETE") return routeDelete(segs[0], segs[2], out);
+            if (method == "PUT" || method == "POST")
+                return routeUpload(segs[0], segs[2], cleanQuery, body, out);
+            Json err = Json::makeObject();
+            err.set("status", 405);
+            err.set("error", "method not allowed");
+            out = err.dump();
+            return 405;
         }
-        if (segs.size() == 1 && path.back() == '/') {
+        if (segs.size() >= 3 && segs[1] == "meta") {
+            if (method == "GET") return routeMetaGet(segs[0], segs[2], out);
+            if (method == "POST" || method == "PATCH")
+                return routeMetaSet(segs[0], segs[2], body, out);
+        }
+        if (segs.size() >= 3 && segs[1] == "mkdir") {
+            if (method == "POST")
+                return routeMkdir(segs[0], segs[2], cleanQuery, out);
+        }
+        if (segs.size() >= 3 && segs[1] == "extract") {
+            if (method == "POST")
+                return routeExtract(segs[0], segs[2], out);
+        }
+        if (segs.size() == 1 && cleanPath.back() == '/') {
             return routeDatasets(segs[0], out);
         }
-        Json body = Json::makeObject();
-        body.set("status", 404);
-        body.set("error", "not found");
-        out = body.dump();
+        Json notFound = Json::makeObject();
+        notFound.set("status", 404);
+        notFound.set("error", "not found");
+        out = notFound.dump();
         return 404;
     } catch (const Error& e) {
         Json body = Json::makeObject();
@@ -292,7 +503,7 @@ void WebServer::serve() {
         char buf[8192];
         ssize_t n;
         bool headerDone = false;
-        std::string method, path, query, authHeader;
+        std::string method, path, query, authHeader, rangeHeader;
         size_t contentLength = 0;
         while (!headerDone && (n = ::recv(fd, buf, sizeof(buf), 0)) > 0) {
             raw.append(buf, buf + n);
@@ -318,11 +529,20 @@ void WebServer::serve() {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.rfind("Authorization:", 0) == 0)
                 authHeader = line.substr(std::strlen("Authorization:"));
+            if (line.rfind("Range:", 0) == 0)
+                rangeHeader = line.substr(std::strlen("Range:"));
             if (line.rfind("Content-Length:", 0) == 0)
                 contentLength =
                     std::stoul(
                         line.substr(std::strlen("Content-Length:")));
         }
+        // trim the Range header
+        while (!rangeHeader.empty() &&
+               std::isspace(static_cast<unsigned char>(rangeHeader.front())))
+            rangeHeader.erase(rangeHeader.begin());
+        while (!rangeHeader.empty() &&
+               std::isspace(static_cast<unsigned char>(rangeHeader.back())))
+            rangeHeader.pop_back();
         // enforce auth on /{volume} routes (security plan §1)
         bool authRequired = path.rfind("/auth/", 0) != 0;
         if (authRequired && !checkAuth(authHeader)) {
@@ -341,8 +561,13 @@ void WebServer::serve() {
         }
         std::string out;
         std::string contentType;
-        int status = handle(method, path, query, body, out, contentType);
-        respond(fd, status, out, contentType);
+        std::vector<std::string> extraHeaders;
+        int status = handle(method, path, query, body, out, contentType,
+                            rangeHeader, extraHeaders);
+        if (extraHeaders.empty())
+            respond(fd, status, out, contentType);
+        else
+            respondFull(fd, status, out, contentType, extraHeaders);
         ::close(fd);
     }
 }

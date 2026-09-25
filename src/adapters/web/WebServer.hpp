@@ -7,8 +7,15 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace metafs {
+
+// default empty sink for the optional extraHeaders parameter
+inline std::vector<std::string>& noExtraHeaders() {
+    static std::vector<std::string> empty;
+    return empty;
+}
 
 // HTTP/1.1 web server (milestone 6) exposing the upstream REST API shape
 // (docs/spec/rest-api.md) on top of the Access API, with JWT auth:
@@ -16,7 +23,14 @@ namespace metafs {
 //   GET  /                       -> volumes
 //   GET  /{volume}/               -> datasets
 //   GET  /{volume}/items?{find|sort|limit|skip|count}
-//   GET  /{volume}/files/{uid}   -> content
+//   GET  /{volume}/files/{uid}   -> content (binary stream, Range supported)
+//   PUT  /{volume}/files/{name}?parent={uid} -> upload content (raw body)
+//   POST /{volume}/files/{name}  -> upload content (raw body, alt)
+//   GET  /{volume}/meta/{uid}     -> item metadata
+//   POST /{volume}/meta/{uid}     -> patch metadata (JSON body)
+//   POST /{volume}/mkdir/{name}?parent={uid} -> create folder
+//   POST /{volume}/extract/{uid}|--all      -> run extractors
+//   DELETE /{volume}/files/{uid}  -> trash item
 //   POST /auth/login             -> {username, password} -> JWT
 //   POST /auth/register
 //
@@ -28,17 +42,41 @@ public:
 
     void serve();
     // Handle one request; exposed for tests. Returns HTTP status.
+    // rangeHeader: the request's Range header (optional, may be empty).
+    // extraHeaders: response headers beyond the defaults (e.g.
+    // Content-Range). Also an input for auth tokens in tests.
     int handle(const std::string& method, const std::string& path,
                const std::string& query, const std::string& body,
-               std::string& out, std::string& contentType);
+               std::string& out, std::string& contentType,
+               const std::string& rangeHeader = "",
+               std::vector<std::string>& extraHeaders = noExtraHeaders());
 
 private:
     int routeVolumes(std::string& out);
     int routeDatasets(const std::string& vol, std::string& out);
     int routeItems(const std::string& vol, const std::string& query,
                    std::string& out);
+    // Streams the item content into out (binary-safe) + sets contentType.
+    // On 206, rangeStart/rangeEnd/rangeTotal describe the slice served.
     int routeContent(const std::string& vol, const std::string& uid,
-                     std::string& out, std::string& contentType);
+                     const std::string& rangeHeader, std::string& out,
+                     std::string& contentType, int64_t& contentLength,
+                     int64_t& rangeStart, int64_t& rangeEnd,
+                     int64_t& rangeTotal);
+    // Raw-body upload; name from the path, parent from ?parent=.
+    int routeUpload(const std::string& vol, const std::string& name,
+                    const std::string& query, const std::string& body,
+                    std::string& out);
+    int routeMetaGet(const std::string& vol, const std::string& uid,
+                     std::string& out);
+    int routeMetaSet(const std::string& vol, const std::string& uid,
+                     const std::string& body, std::string& out);
+    int routeMkdir(const std::string& vol, const std::string& name,
+                   const std::string& query, std::string& out);
+    int routeDelete(const std::string& vol, const std::string& uid,
+                    std::string& out);
+    int routeExtract(const std::string& vol, const std::string& what,
+                     std::string& out);
     bool checkAuth(const std::string& authHeader);
 
     AccessApiPtr api_;

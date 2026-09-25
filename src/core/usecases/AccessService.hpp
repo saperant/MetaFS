@@ -10,6 +10,8 @@
 #include "core/ports/storage/Storage.hpp"
 #include "core/usecases/ExtractionService.hpp"
 
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -50,6 +52,11 @@ public:
                        const std::string& parentUid, const std::string& name);
     bool itemGet(const AuthContext& ctx, const std::string& vol,
                  const std::string& uid, const std::string& dstPath);
+    // Stream item content to a sink (no temp file); also bumps atime.
+    // Returns false only on storage failure; throws on missing/forbidden.
+    bool itemGetContent(const AuthContext& ctx, const std::string& vol,
+                        const std::string& uid,
+                        const std::function<void(const uint8_t*, int64_t)>& sink);
     Json itemMeta(const AuthContext& ctx, const std::string& vol,
                   const std::string& uid);
     Json itemMetaSet(const AuthContext& ctx, const std::string& vol,

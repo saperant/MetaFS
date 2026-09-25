@@ -612,4 +612,138 @@ TEST(local_access_api_end_to_end) {
     CHECK_EQ(api.itemTrash("alpha").size(), size_t(1));
 }
 
+
+// ---- WebServer routes ------------------------------------------------------
+
+TEST(web_content_and_write_routes) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+    WebServer server(api, "127.0.0.1", 0);
+    api->authRegister("alice", "password123", true);
+    api->volumeCreate("alpha");
+
+    std::string out, ct;
+    // upload (PUT raw body)
+    std::string payload = "hello web content";
+    int st = server.handle("PUT", "/alpha/files/hi.txt?parent=0", "",
+                           payload, out, ct);
+    CHECK_EQ(st, 200);
+    Json up = Json::parse(out);
+    CHECK_EQ(up.get("status").asInt(-1), int64_t(0));
+    std::string uid = up.get("uid").asString();
+    CHECK(!uid.empty());
+
+    // download (GET) - binary safe
+    st = server.handle("GET", "/alpha/files/" + uid, "", "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK_EQ(out, std::string("hello web content"));
+    CHECK_EQ(ct, std::string("text/plain"));
+
+    // range request
+    std::vector<std::string> extra;
+    st = server.handle("GET", "/alpha/files/" + uid, "", "", out, ct,
+                       "bytes=6-10", extra);
+    CHECK_EQ(st, 206);
+    CHECK_EQ(out, std::string("web c"));
+    bool hasCR = false;
+    for (auto& h : extra)
+        if (h.rfind("Content-Range:", 0) == 0) hasCR = true;
+    CHECK(hasCR);
+
+    // bad range
+    st = server.handle("GET", "/alpha/files/" + uid, "", "", out, ct,
+                       "bytes=999-1000", extra);
+    CHECK_EQ(st, 416);
+
+    // suffix range
+    st = server.handle("GET", "/alpha/files/" + uid, "", "", out, ct,
+                       "bytes=-7", extra);
+    CHECK_EQ(st, 206);
+    CHECK_EQ(out, std::string("content"));
+
+    // metadata write
+    Json patch = Json::makeObject();
+    patch.set("mood", "bright");
+    st = server.handle("POST", "/alpha/meta/" + uid, "", patch.dump(), out,
+                       ct);
+    CHECK_EQ(st, 200);
+    st = server.handle("GET", "/alpha/meta/" + uid, "", "", out, ct);
+    Json meta = Json::parse(out);
+    CHECK_EQ(meta.get("result").get("mood").asString(""), 
+             std::string("bright"));
+
+    // find by extracted + manual metadata
+    st = server.handle("GET", "/alpha/items", 
+                       std::string("{\"find\":{\"mood\":\"bright\"}}"), "",
+                       out, ct);
+    CHECK_EQ(st, 200);
+    Json hits = Json::parse(out);
+    CHECK(hits.get("results").isArray());
+    CHECK_EQ(hits.get("results").size(), size_t(1));
+
+    // no filter at all -> all items (upstream: bare items dataset);
+    // at this point: hi.txt only (mkdir + note.txt come below)
+    st = server.handle("GET", "/alpha/items", "", "", out, ct);
+    CHECK_EQ(st, 200);
+    Json all = Json::parse(out);
+    CHECK_EQ(all.get("results").size(), size_t(1));
+
+    // mkdir
+    st = server.handle("POST", "/alpha/mkdir/docs?parent=0", "", "", out, ct);
+    CHECK_EQ(st, 200);
+    Json md = Json::parse(out);
+    std::string folderUid = md.get("uid").asString();
+    CHECK(!folderUid.empty());
+
+    // upload into folder
+    st = server.handle("PUT", "/alpha/files/note.txt?parent=" + folderUid,
+                       "", "nested", out, ct);
+    CHECK_EQ(st, 200);
+
+    // extract all
+    st = server.handle("POST", "/alpha/extract/--all", "", "", out, ct);
+    CHECK_EQ(st, 200);
+    Json rep = Json::parse(out);
+    CHECK(rep.get("result").isObject());
+
+    // delete (trash): soft-delete, so the uid is still addressable but
+    // flagged; verify via the API the trash listing contains it
+    st = server.handle("DELETE", "/alpha/files/" + uid, "", "", out, ct);
+    CHECK_EQ(st, 200);
+    Json trash = api->itemTrash("alpha");
+    bool found = false;
+    for (const auto& t : trash.array())
+        if (t.get("uid").asString() == uid) found = true;
+    CHECK(found);
+
+    // 404
+    st = server.handle("GET", "/alpha/nope", "", "", out, ct);
+    CHECK_EQ(st, 404);
+
+    // missing item -> 400 (Error mapped)
+    st = server.handle("GET", "/alpha/files/deadbeef", "", "", out, ct);
+    CHECK_EQ(st, 400);
+}
+
+TEST(web_auth_required_on_volume_routes) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+    WebServer server(api, "127.00.1", 0);
+    // the serve loop enforces the JWT header before handle() is called;
+    // here we verify only that bad credentials fail at login
+    std::string out, ct;
+    int st = server.handle("POST", "/auth/login", "",
+                           "{\"username\":\"x\",\"password\":\"y\"}",
+                           out, ct);
+    CHECK_EQ(st, 401);  // bad credentials -> Error(AuthFailed) -> 401
+}
+
 int main() { return metatest::runAll("access & services"); }

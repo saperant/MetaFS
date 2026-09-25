@@ -31,6 +31,9 @@ public:
                      size_t len) override;
     bool itemGet(const std::string& vol, const std::string& uid,
                  const std::string& dstPath) override;
+    bool itemGetContent(
+        const std::string& vol, const std::string& uid,
+        const std::function<void(const uint8_t*, int64_t)>& sink) override;
     Json itemMeta(const std::string& vol, const std::string& uid) override;
     Json itemMetaSet(const std::string& vol, const std::string& uid,
                      const Json& patch,

@@ -280,6 +280,24 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     indexItemText(vol, item);
     return meta;
 }
+bool AccessService::itemGetContent(
+    const AuthContext& ctx, const std::string& vol, const std::string& uid,
+    const std::function<void(const uint8_t*, int64_t)>& sink) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, item);
+    if (item.isFolder()) throw Error(Errc::Invalid, "item is a folder");
+    int64_t total = storage_->copyTo(vol, item.hash(), sink);
+    if (total < 0) throw Error(Errc::Io, "failed to read content");
+    Json meta = item.meta();
+    int64_t t = nowSec();
+    meta.set("atime", static_cast<double>(t));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    return true;
+}
+
 Json AccessService::itemPutFolder(const AuthContext& ctx, const std::string& vol,
                                   const std::string& parentUid,
                                   const std::string& name) {
@@ -328,7 +346,9 @@ bool AccessService::itemGet(const AuthContext& ctx, const std::string& vol,
     Json meta = item.meta();
     int64_t t = nowSec();
     meta.set("atime", static_cast<double>(t));
-    items_->upsertItem(vol, Item(meta));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
     return true;
 }
 Json AccessService::itemMeta(const AuthContext& ctx, const std::string& vol,
