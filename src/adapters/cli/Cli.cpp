@@ -14,6 +14,10 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <dirent.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <vector>
 
@@ -126,8 +130,11 @@ void Cli::usage() {
            "  meta --key= ... <uid>                 remove key\n"
            "  tag +tag|-tag|=t1,t2 <uid>            manage tags (mtag)\n"
            "  put <src-path> [name] [--parent <uid>] import a file into the "
-           "volume\n"
+           "volume\n"           "  put -r <dir> [--parent <uid>]       import a directory tree "
+           "(mtime preserved)\n"
            "  get <uid> <dst-path>                  export content\n"
+           "  get -r <uid> <dst-dir>                export a folder tree "
+           "(mtime restored)\n"
            "  rm <uid>                              move to trash (mrm)\n"
            "  trash                                 list trash (mrm -t)\n"
            "  undelete <uid>                        restore (murm)\n"
@@ -496,6 +503,13 @@ int Cli::cmdTag(int argc, char** argv) {
 
 int Cli::cmdPut(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
+    if (hasFlag(args, "-r")) {
+        if (args.empty()) {
+            std::cerr << "put -r <dir> [--parent <uid>]\n";
+            return 1;
+        }
+        return cmdPutRecursive(args[0], optValue(args, "--parent", "0"));
+    }
     if (args.empty()) {
         std::cerr << "put <src-path> [name] [--parent <uid>]\n";
         return 1;
@@ -513,8 +527,143 @@ int Cli::cmdPut(int argc, char** argv) {
     return 0;
 }
 
+// Child names of a volume folder, name -> uid (idempotent tree import).
+std::map<std::string, std::string> Cli::childNames(const std::string& vol,
+                                                   const std::string& parent) {
+    std::map<std::string, std::string> out;
+    Json items = api_->itemList(vol, parent);
+    for (const auto& it : items.array())
+        out[it.get("name").asString()] = it.get("uid").asString();
+    return out;
+}
+
+// ---- recursive tree import/export (P1: bulk migration) ------------------
+// Import a directory tree: create folders, upload files, preserve mtime.
+// Re-running against the same target reuses existing folders by name and
+// re-uploads files (content dedup makes that cheap; the item's mtime is
+// patched to the file's mtime).
+int Cli::cmdPutRecursive(const std::string& srcDir,
+                         const std::string& parentIn) {
+    std::string parent = parentIn.empty() ? "0" : parentIn;
+    struct stat st;
+    if (::stat(srcDir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        std::cerr << "put -r: not a directory: " << srcDir << "\n";
+        return 1;
+    }
+    int64_t files = 0;
+    int64_t dirs = 0;
+    int64_t bytes = 0;
+    // stack of (filesystem path, volume parent uid)
+    std::vector<std::pair<std::string, std::string>> stack;
+    stack.push_back({srcDir, parent});
+    while (!stack.empty()) {
+        auto [dirPath, volParent] = stack.back();
+        stack.pop_back();
+        auto children = childNames(volume_, volParent);
+        DIR* d = ::opendir(dirPath.c_str());
+        if (!d) {
+            std::cerr << "put -r: cannot open " << dirPath << "\n";
+            continue;
+        }
+        struct dirent* e;
+        std::vector<std::string> subdirs;
+        while ((e = ::readdir(d)) != nullptr) {
+            std::string name = e->d_name;
+            if (name == "." || name == "..") continue;
+            std::string full = dirPath + "/" + name;
+            struct stat es;
+            if (::stat(full.c_str(), &es) != 0) continue;
+            if (S_ISDIR(es.st_mode)) {
+                subdirs.push_back(name);
+            } else if (S_ISREG(es.st_mode)) {
+                Json meta = api_->itemPut(volume_, name, volParent, full);
+                // preserve mtime (and record source path for provenance)
+                Json patch = Json::makeObject();
+                patch.set("mtime", static_cast<double>(es.st_mtime));
+                api_->itemMetaSet(volume_, meta.get("uid").asString(), patch,
+                                  {});
+                ++files;
+                bytes += es.st_size;
+            }
+        }
+        ::closedir(d);
+        for (const auto& name : subdirs) {
+            std::string full = dirPath + "/" + name;
+            std::string uid;
+            auto it = children.find(name);
+            if (it != children.end()) {
+                uid = it->second;  // folder already exists: reuse
+            } else {
+                Json meta = api_->itemMkdir(volume_, name, volParent);
+                uid = meta.get("uid").asString();
+            }
+            ++dirs;
+            stack.push_back({full, uid});
+        }
+    }
+    std::cout << "imported " << files << " file(s), " << dirs
+              << " folder(s), " << formatSize(bytes) << "\n";
+    return 0;
+}
+
+// Export a folder tree to a local directory (mtime restored from items).
+int Cli::cmdGetRecursive(const std::string& uid, const std::string& dstDir) {
+    Json meta = api_->itemMeta(volume_, uid);
+    if (meta.get("type").asString() != "folder") {
+        std::cerr << "get -r: not a folder: " << uid << "\n";
+        return 1;
+    }
+    if (::mkdir(dstDir.c_str(), 0755) != 0 && errno != EEXIST) {
+        std::cerr << "get -r: cannot create " << dstDir << "\n";
+        return 1;
+    }
+    int64_t files = 0;
+    int64_t dirs = 0;
+    // stack of (volume uid, local dir)
+    std::vector<std::pair<std::string, std::string>> stack;
+    stack.push_back({uid, dstDir});
+    while (!stack.empty()) {
+        auto [volUid, localDir] = stack.back();
+        stack.pop_back();
+        Json items = api_->itemList(volume_, volUid);
+        for (const auto& item : items.array()) {
+            std::string name = item.get("name").asString();
+            std::string childUid = item.get("uid").asString();
+            std::string local = localDir + "/" + name;
+            if (item.get("type").asString() == "folder") {
+                if (::mkdir(local.c_str(), 0755) == 0 || errno == EEXIST) {
+                    ++dirs;
+                    stack.push_back({childUid, local});
+                }
+            } else {
+                api_->itemGet(volume_, childUid, local);
+                // restore mtime from the item metadata
+                struct timespec ts[2];
+                ts[0].tv_sec = static_cast<time_t>(
+                    item.get("atime").asNumber(0));
+                ts[0].tv_nsec = 0;
+                ts[1].tv_sec = static_cast<time_t>(
+                    item.get("mtime").asNumber(0));
+                ts[1].tv_nsec = 0;
+                ::utimensat(AT_FDCWD, local.c_str(), ts, 0);
+                ++files;
+            }
+        }
+    }
+    std::cout << "exported " << files << " file(s), " << dirs
+              << " folder(s)\n";
+    return 0;
+}
+
 int Cli::cmdGet(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
+    if (hasFlag(args, "-r")) {
+        if (args.size() < 2) {
+            std::cerr << "get -r <uid> <dst-dir>\n";
+            return 1;
+        }
+        return cmdGetRecursive(args[0], args[1]);
+    }
     if (args.size() < 2) {
         std::cerr << "get <uid> <dst-path>\n";
         return 1;

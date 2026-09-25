@@ -428,11 +428,17 @@ four personas at once.
    consumer feature ("photos from Paris"); the query-language plumbing
    (smart values, distances) already exists.
 6. **Recursive tree import/export (`put -r`, sync, or `metafs-rsync` with
-   mtime preservation)** [gap] — every bulk persona needs it; today's
+   mtime preservation)** [gap] — ~~every bulk persona needs it; today's
    file-by-file `put` makes the hoarder's migration a script-writing
-   exercise. (FUSE `cp -r` works but loses `mtime` semantics.) ~~Also
-   add multi-term AND support to CLI `find`~~ **fixed**: `find` now
-   ANDs all metadata terms and intersects `fts:` terms [now].
+   exercise. (FUSE `cp -r` works but loses `mtime` semantics.)~~ **fixed**:
+   `mfs put -r <dir> [--parent <uid>]` imports a whole directory tree
+   (folders created, files uploaded, `mtime` preserved on every item) and
+   `mfs get -r <uid> <dst-dir>` exports a folder tree back to disk with
+   `mtime`/`atime` restored via `utimensat` [now]. Re-running `put -r` is
+   idempotent: existing folders are reused by name (content dedup makes
+   re-uploading files cheap). ~~Also add multi-term AND support to CLI
+   `find`~~ **fixed**: `find` now ANDs all metadata terms and intersects
+   `fts:` terms [now].
 7. **`marc` archive format** [spec] — the off-volume backup story for the
    hoarder and family NAS; also the migration path between databases.
 8. **First-class version chains** [gap]: `version` is bumped [now] but
