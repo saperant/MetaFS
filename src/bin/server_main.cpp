@@ -4,6 +4,9 @@
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
+#include "adapters/triggers/CommandTriggers.hpp"
+#include "core/usecases/ArchiveService.hpp"
+#include "core/usecases/TriggerService.hpp"
 #include "core/usecases/AccessService.hpp"
 #include "core/usecases/AuthService.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
@@ -70,6 +73,13 @@ int main(int argc, char** argv) {
         auto thumbs = std::make_shared<metafs::ThumbService>(
             sqlite, storage, metafs::thumb::makeBuiltInThumbGenerator());
         access->setThumbService(thumbs);
+        auto triggers = std::make_shared<metafs::TriggerService>();
+        for (auto& t : metafs::trigger::loadCommandTriggers(
+                 root + "/triggers.json"))
+            triggers->registerTrigger(t);
+        access->setTriggerService(triggers);
+        access->setArchiveService(
+            std::make_shared<metafs::ArchiveService>(sqlite, storage));
         access->setGeoLookup(
             metafs::geo::makeGeonamesLookup(root + "/cities500.txt"));
         auto auth = std::make_shared<metafs::AuthService>(authenticator,

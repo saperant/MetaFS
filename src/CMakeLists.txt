@@ -8,6 +8,7 @@ add_library(metafs_core
   core/usecases/ExtractionService.cpp
   core/usecases/ThumbService.cpp
   core/usecases/TriggerService.cpp
+  core/usecases/ArchiveService.cpp
 )
 target_include_directories(metafs_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
 metafs_warnings(metafs_core)

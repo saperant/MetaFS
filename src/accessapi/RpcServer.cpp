@@ -233,6 +233,23 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
         static crypto::OpenSslCrypto b64;
         return Json(b64.base64Encode(data));
     }
+    if (method == "archive.create" || method == "archive.add") {
+        Json uidJson = args.get("uids");
+        std::vector<std::string> uids;
+        if (uidJson.isArray())
+            for (const auto& u : uidJson.array())
+                if (u.isString()) uids.push_back(u.asString());
+        if (method == "archive.create")
+            return access_->archiveCreate(ctx, vol, args.get("path").asString(),
+                                          uids, args.get("verbose").asBool(false));
+        return access_->archiveAdd(ctx, vol, args.get("path").asString(), uids,
+                                   args.get("verbose").asBool(false));
+    }
+    if (method == "archive.toc")
+        return access_->archiveToc(ctx, args.get("path").asString());
+    if (method == "archive.extract")
+        return access_->archiveExtract(ctx, vol, args.get("path").asString(),
+                                       args.get("parent").asString("0"));
     if (method == "item.trigger")
         return access_->itemTrigger(ctx, vol,
                                     args.get("handler").asString(),

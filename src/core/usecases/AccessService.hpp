@@ -11,6 +11,7 @@
 #include "core/ports/storage/Storage.hpp"
 #include "core/usecases/ExtractionService.hpp"
 #include "core/usecases/TriggerService.hpp"
+#include "core/usecases/ArchiveService.hpp"
 #include "core/usecases/ThumbService.hpp"
 
 #include <cstdint>
@@ -106,6 +107,25 @@ public:
     Json itemExtract(const AuthContext& ctx, const std::string& vol, bool all,
                      const std::vector<std::string>& uids);
 
+    // ---- marc archives (spec quickreference: marc c/a/t/x) ----
+    // Attach an ArchiveService for off-volume backup/restore. Without
+    // one, archive operations throw (the service needs the storage port).
+    void setArchiveService(std::shared_ptr<ArchiveService> archive);
+    // marc c <path> <uid>... : archive items (folders recursively).
+    Json archiveCreate(const AuthContext& ctx, const std::string& vol,
+                      const std::string& path,
+                      const std::vector<std::string>& uids, bool verbose);
+    // marc a <path> <uid>... : append items to an archive.
+    Json archiveAdd(const AuthContext& ctx, const std::string& vol,
+                    const std::string& path,
+                    const std::vector<std::string>& uids, bool verbose);
+    // marc t <path> : table of contents.
+    Json archiveToc(const AuthContext& ctx, const std::string& path);
+    // marc x <path> : extract into the volume under parentUid.
+    Json archiveExtract(const AuthContext& ctx, const std::string& vol,
+                        const std::string& path,
+                        const std::string& parentUid);
+
     // ---- triggers (spec programming guide 1.1) ----
     // Attach a TriggerService to fire item/volume events (update, create,
     // mkdir, meta, delete, undelete, purge, open) at registered plugins.
@@ -171,6 +191,7 @@ private:
     std::shared_ptr<ThumbService> thumbs_;
     std::shared_ptr<geo::GeoLookup> geo_;
     std::shared_ptr<TriggerService> triggers_;
+    std::shared_ptr<ArchiveService> archive_;
     void fireTrigger(const std::string& event, const std::string& vol,
                      const Item& item,
                      const std::vector<std::string>& keys = {});

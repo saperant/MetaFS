@@ -78,6 +78,19 @@ public:
     virtual Json itemExtract(const std::string& vol, bool all,
                              const std::vector<std::string>& uids) = 0;
 
+    // ---- marc archives ----
+    // marc c/a/t/x (spec quickreference): off-volume backup with all
+    // metadata; also the migration path between databases.
+    virtual Json archiveCreate(const std::string& vol, const std::string& path,
+                              const std::vector<std::string>& uids,
+                              bool verbose) = 0;
+    virtual Json archiveAdd(const std::string& vol, const std::string& path,
+                            const std::vector<std::string>& uids,
+                            bool verbose) = 0;
+    virtual Json archiveToc(const std::string& path) = 0;
+    virtual Json archiveExtract(const std::string& vol,
+                                const std::string& path,
+                                const std::string& parentUid) = 0;
     // ---- triggers ----
     // Manual fire (spec handbook: mtrigger [handler] [trigger] [uid]).
     // Returns a report { "fired": n, "errors": [...] }.

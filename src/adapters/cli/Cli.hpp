@@ -36,6 +36,7 @@ private:
     int cmdExtract(int argc, char** argv);
     int cmdThumb(int argc, char** argv);
     int cmdTrigger(int argc, char** argv);
+    int cmdMarc(int argc, char** argv);
     int cmdPutRecursive(const std::string& srcDir, const std::string& parent);
     int cmdGetRecursive(const std::string& uid, const std::string& dstDir);
     std::map<std::string, std::string> childNames(const std::string& vol,

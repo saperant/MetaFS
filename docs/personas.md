@@ -452,8 +452,15 @@ four personas at once.
    re-uploading files cheap). ~~Also add multi-term AND support to CLI
    `find`~~ **fixed**: `find` now ANDs all metadata terms and intersects
    `fts:` terms [now].
-7. **`marc` archive format** [spec] — the off-volume backup story for the
-   hoarder and family NAS; also the migration path between databases.
+7. **`marc` archive format** [now] — ~~the off-volume backup story for
+   the hoarder and family NAS; also the migration path between
+   databases.~~ **Landed**: self-describing `MARC1` format (per-item
+   metadata JSON + content, manifest at the end); `mfs marc c|a|t|x
+   <archive> <uid>...` with `+v` verbose and folders archived
+   recursively; extraction restores the tree (parent remapping),
+   re-verifies content hashes (mismatches reported and skipped), fires
+   `export`/`import` triggers, and is available through the full API
+   surface (Local/Pg/Remote, RPC `archive.*`, CLI) [now].
 8. **First-class version chains** [gap]: `version` is bumped [now] but
    history isn't navigable ("show me revision A of the bracket") — the CAD
    and developer personas expect this. Consider keeping prior hashes
