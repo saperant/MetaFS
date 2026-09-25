@@ -19,3 +19,4 @@ endif()
 
 metafs_add_test(test_extract test_extract.cpp)
 metafs_add_test(test_thumbs test_thumbs.cpp)
+metafs_add_test(test_cli test_cli.cpp)

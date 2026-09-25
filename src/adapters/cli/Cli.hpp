@@ -2,6 +2,7 @@
 
 #include "accessapi/IAccessApi.hpp"
 
+#include <map>
 #include <string>
 
 namespace metafs {
@@ -34,6 +35,10 @@ private:
     int cmdFsinfo(int argc, char** argv);
     int cmdExtract(int argc, char** argv);
     int cmdThumb(int argc, char** argv);
+    int cmdPutRecursive(const std::string& srcDir, const std::string& parent);
+    int cmdGetRecursive(const std::string& uid, const std::string& dstDir);
+    std::map<std::string, std::string> childNames(const std::string& vol,
+                                                  const std::string& parent);
     int cmdHist(int argc, char** argv);
     int cmdLogin(int argc, char** argv);
     int cmdUsers(int argc, char** argv);
