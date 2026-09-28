@@ -68,6 +68,8 @@ public:
                     const std::string& newName) override;
     Json itemMove(const std::string& vol, const std::string& uid,
                   const std::string& newParentUid) override;
+    Json itemVersions(const std::string& vol,
+                      const std::string& uid) override;
     Json itemMkdir(const std::string& vol, const std::string& name,
                    const std::string& parentUid) override;
 

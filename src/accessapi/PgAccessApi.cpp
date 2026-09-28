@@ -202,6 +202,11 @@ Json PgAccessApi::itemMove(const std::string& vol, const std::string& uid,
     return access_->itemMove(ambientContext(), vol, uid, newParentUid);
 }
 
+Json PgAccessApi::itemVersions(const std::string& vol,
+                               const std::string& uid) {
+    return access_->itemVersions(ambientContext(), vol, uid);
+}
+
 Json PgAccessApi::itemMkdir(const std::string& vol, const std::string& name,
                            const std::string& parentUid) {
     return access_->itemMkdir(ambientContext(), vol, parentUid, name);

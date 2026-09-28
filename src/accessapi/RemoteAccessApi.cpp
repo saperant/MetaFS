@@ -348,6 +348,14 @@ Json RemoteAccessApi::itemMove(const std::string& vol, const std::string& uid,
     return callChecked("item.move", args);
 }
 
+Json RemoteAccessApi::itemVersions(const std::string& vol,
+                                   const std::string& uid) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    return callChecked("item.versions", args);
+}
+
 Json RemoteAccessApi::itemMkdir(const std::string& vol, const std::string& name,
                                 const std::string& parentUid) {
     Json args = Json::makeObject();
