@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
             std::make_shared<metafs::auth::SqlAuthenticator>(sqlite, crypto);
         auto access = std::make_shared<metafs::AccessService>(
             sqlite, sqlite, storage);
+        access->setUserRepository(sqlite);
         auto extraction =
             std::make_shared<metafs::ExtractionService>(sqlite, storage);
         for (auto& ex : metafs::extract::makeBuiltInExtractors())

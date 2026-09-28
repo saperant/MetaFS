@@ -25,6 +25,23 @@ namespace metafs {
 
 namespace {
 
+// Human-readable quota/usage value; negative means unlimited.
+std::string formatQuota(int64_t bytes) {
+    if (bytes < 0) return "unlimited";
+    char buf[32];
+    double v = static_cast<double>(bytes);
+    if (bytes >= 1024LL * 1024 * 1024)
+        std::snprintf(buf, sizeof(buf), "%.1fGB", v / (1024 * 1024 * 1024));
+    else if (bytes >= 1024 * 1024)
+        std::snprintf(buf, sizeof(buf), "%.1fMB", v / (1024 * 1024));
+    else if (bytes >= 1024)
+        std::snprintf(buf, sizeof(buf), "%.1fKB", v / 1024);
+    else
+        std::snprintf(buf, sizeof(buf), "%lldB",
+                      static_cast<long long>(bytes));
+    return buf;
+}
+
 std::vector<std::string> argsToVector(int argc, char** argv, int start) {
     std::vector<std::string> out;
     for (int i = start; i < argc; ++i) out.push_back(argv[i]);
@@ -153,7 +170,8 @@ void Cli::usage() {
            "  thumb --regenerate <uid>... | --all    re-generate thumbnails\n"
            "  hist <key> [range] [buckets]          histogram (mfind -H)\n"
            "  login <username>                     authenticate (network)\n"
-           "  users                                 list users\n";
+           "  users                                 list users\n"
+           "  quota [<user>] [--set <size>|unlimited] per-user usage and quota\n";
 }
 
 int Cli::run(int argc, char** argv) {
@@ -234,6 +252,8 @@ int Cli::run(int argc, char** argv) {
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
                                            cargs.data());
         if (cmd == "users") return cmdUsers(static_cast<int>(cargs.size()),
+                                            cargs.data());
+        if (cmd == "quota") return cmdQuota(static_cast<int>(cargs.size()),
                                             cargs.data());
     } catch (const Error& e) {
         std::cerr << "mfs: " << e.what() << "\n";
@@ -1050,6 +1070,42 @@ int Cli::cmdLogin(int argc, char** argv) {
     }
     Json result = api_->authLogin(username, secret);
     std::cout << "token: " << result.get("token").asString() << "\n";
+    return 0;
+}
+
+int Cli::cmdQuota(int argc, char** argv) {
+    std::vector<std::string> args = argsToVector(argc, argv, 1);
+    std::string username;
+    int64_t setQuota = 0;
+    bool setting = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--set" && i + 1 < args.size()) {
+            setting = true;
+            ++i;
+            if (args[i] == "unlimited" || args[i] == "none") {
+                setQuota = -1;
+            } else {
+                double bytes = 0;
+                if (!parseStorageSize(args[i], bytes))
+                    throw Error(Errc::Invalid,
+                                "bad quota size: " + args[i] +
+                                    " (use 10MB, 1.5GB, ... or unlimited)");
+                setQuota = static_cast<int64_t>(bytes);
+            }
+        } else if (args[i].rfind("--", 0) != 0) {
+            username = args[i];
+        }
+    }
+    Json result = setting ? api_->userQuotaSet(username, setQuota)
+                          : api_->userQuota(username);
+    std::cout << "user:      " << result.get("user").asString() << "\n"
+              << "quota:     " << formatQuota(result.get("quota").asInt(-1))
+              << "\n"
+              << "usage:     " << formatQuota(result.get("usage").asInt(0))
+              << "\n"
+              << "available: "
+              << formatQuota(result.get("available").asInt(-1)) << "\n"
+              << "items:     " << result.get("items").asNumber(0) << "\n";
     return 0;
 }
 

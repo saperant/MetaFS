@@ -98,6 +98,10 @@ public:
     Json itemThumbs(const std::string& vol, bool all,
                     const std::vector<std::string>& uids) override;
 
+    // ---- per-user quota / space accounting ----
+    Json userQuota(const std::string& username) override;
+    Json userQuotaSet(const std::string& username, int64_t quota) override;
+
     // ---- auth ----
     Json authRegister(const std::string& username, const std::string& secret,
                      bool admin) override;

@@ -45,6 +45,7 @@ private:
     int cmdHist(int argc, char** argv);
     int cmdLogin(int argc, char** argv);
     int cmdUsers(int argc, char** argv);
+    int cmdQuota(int argc, char** argv);
 
     void printItem(const Json& meta, bool longListing, bool json,
                    const std::string& format);

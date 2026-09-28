@@ -8,6 +8,7 @@
 #include "core/ports/geo/GeoLookup.hpp"
 #include "core/ports/db/FtsRepository.hpp"
 #include "core/ports/db/ItemRepository.hpp"
+#include "core/ports/db/UserRepository.hpp"
 #include "core/ports/storage/Storage.hpp"
 #include "core/usecases/ExtractionService.hpp"
 #include "core/usecases/TriggerService.hpp"
@@ -97,6 +98,18 @@ public:
     // (get by uid) until purged.
     Json itemVersions(const AuthContext& ctx, const std::string& vol,
                       const std::string& uid);
+
+    // ---- per-user quota / space accounting (personas P2) ----
+    // Attach a UserRepository to enforce per-user storage quotas.
+    // Without one, writes are unlimited (single-user / local setups).
+    void setUserRepository(std::shared_ptr<db::UserRepository> users);
+    // Usage report for a user: { "user", "quota" (-1 = unlimited),
+    // "usage", "available", "items" } summed over all volumes. Any user
+    // may query their own usage; admins may query anyone.
+    Json userQuota(const AuthContext& ctx, const std::string& username);
+    // Set a user's quota in bytes (negative = unlimited). Admin only.
+    Json userQuotaSet(const AuthContext& ctx, const std::string& username,
+                      int64_t quota);
 
     // ---- maintenance ----
     Json fsck(const AuthContext& ctx, const std::string& vol,
@@ -188,6 +201,8 @@ private:
     void indexItemText(const std::string& vol, const Item& item);
     bool matchesMode(const AuthContext& ctx, const Item& item, int64_t wantBits);
     std::string storagePath(const std::string& hash) const;
+    int64_t userUsage(const std::string& username, int64_t* itemCount);
+    void checkQuota(const std::string& username, int64_t addBytes);
 
     std::shared_ptr<db::ItemRepository> items_;
     std::shared_ptr<db::FtsRepository> fts_;
@@ -198,6 +213,7 @@ private:
     std::shared_ptr<geo::GeoLookup> geo_;
     std::shared_ptr<TriggerService> triggers_;
     std::shared_ptr<ArchiveService> archive_;
+    std::shared_ptr<db::UserRepository> users_;
     void fireTrigger(const std::string& event, const std::string& vol,
                      const Item& item,
                      const std::vector<std::string>& keys = {});

@@ -50,6 +50,7 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     crypto_ = std::make_shared<crypto::OpenSslCrypto>();
 
     access_ = std::make_unique<AccessService>(items_, fts_, storage_, crypto_);
+    access_->setUserRepository(users_);
 
     // Metadata extractors: built-in handlers + command plugins from
     // <root>/extractors.json (spec handbook 9). Runs on every write.
@@ -286,6 +287,17 @@ Json LocalAccessApi::triggersReport() {
 Json LocalAccessApi::itemThumbs(const std::string& vol, bool all,
                                  const std::vector<std::string>& uids) {
     return access_->itemThumbs(ambientContext(), vol, all, uids);
+}
+
+// ---- per-user quota / space accounting ----
+
+Json LocalAccessApi::userQuota(const std::string& username) {
+    return access_->userQuota(ambientContext(), username);
+}
+
+Json LocalAccessApi::userQuotaSet(const std::string& username,
+                                  int64_t quota) {
+    return access_->userQuotaSet(ambientContext(), username, quota);
 }
 
 // ---- auth ----

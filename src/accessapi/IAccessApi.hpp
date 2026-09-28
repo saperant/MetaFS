@@ -112,6 +112,12 @@ public:
     virtual Json itemThumbs(const std::string& vol, bool all,
                             const std::vector<std::string>& uids) = 0;
 
+    // ---- per-user quota / space accounting (personas P2) ----
+    // Usage report {"user", "quota", "usage", "available", "items"}.
+    virtual Json userQuota(const std::string& username) = 0;
+    // Set a user's quota in bytes (negative = unlimited). Admin only.
+    virtual Json userQuotaSet(const std::string& username, int64_t quota) = 0;
+
     // ---- auth (network mode; local mode uses ambient context) ----
     virtual Json authRegister(const std::string& username,
                               const std::string& secret, bool admin) = 0;

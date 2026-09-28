@@ -510,6 +510,20 @@ bool RemoteAccessApi::authLogout(const std::string& token) {
     return boolCall("auth.logout", args);
 }
 
+Json RemoteAccessApi::userQuota(const std::string& username) {
+    Json args = Json::makeObject();
+    args.set("username", username);
+    return callChecked("user.quota", args);
+}
+
+Json RemoteAccessApi::userQuotaSet(const std::string& username,
+                                    int64_t quota) {
+    Json args = Json::makeObject();
+    args.set("username", username);
+    args.set("quota", static_cast<double>(quota));
+    return callChecked("user.quotaSet", args);
+}
+
 Json RemoteAccessApi::authVerify(const std::string& token) {
     Json args = Json::makeObject();
     args.set("token", token);

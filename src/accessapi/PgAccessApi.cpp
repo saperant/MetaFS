@@ -52,6 +52,7 @@ PgAccessApi::PgAccessApi(Options opts) {
     crypto_ = std::make_shared<crypto::OpenSslCrypto>();
 
     access_ = std::make_unique<AccessService>(items_, fts_, storage_, crypto_);
+    access_->setUserRepository(users_);
     auto extraction =
         std::make_shared<ExtractionService>(items_, storage_);
     for (auto& ex : extract::makeBuiltInExtractors())
@@ -277,6 +278,14 @@ Json PgAccessApi::authRegister(const std::string& username,
         throw Error(Errc::NotImpl, "auth not enabled");
     }
     return auth_->authRegister(username, secret, admin);
+}
+
+Json PgAccessApi::userQuota(const std::string& username) {
+    return access_->userQuota(ambientContext(), username);
+}
+
+Json PgAccessApi::userQuotaSet(const std::string& username, int64_t quota) {
+    return access_->userQuotaSet(ambientContext(), username, quota);
 }
 
 Json PgAccessApi::authLogin(const std::string& username,

@@ -480,6 +480,14 @@ four personas at once.
 
 ### P2 — important for scale and multi-user
 
+8b. **Per-user quota / space accounting** [now] — network admins set a
+   storage cap per user (`mfs quota <user> --set 10GB`, `-1` = unlimited,
+   enforced on every write with a clear `too_large` error), and any user
+   sees their own live usage (`mfs quota [user]`: usage/available/items,
+   summed across volumes; dedup refreshes don't grow usage, trash frees
+   it). Available via CLI, RPC (`user.quota`/`user.quotaSet`), and the
+   whole Access API surface.
+
 9. **Aggregation pipeline** (`$group`/`$sum`/`$avg`) [spec] — "papers per
    topic", "GB per MIME" as one query instead of client-side loops.
 10. **Group/ACL + volume-sharing grants** [spec, security plan §8] —
