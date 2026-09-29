@@ -145,6 +145,7 @@ void Cli::usage() {
            "  volume index <name> <key>             index a metadata key\n"
            "  volume unindex <name> <key>           drop a key index\n"
            "  volume indexes <name>                 list key indexes\n"
+           "  search save|rm|list|run <name> [query]  saved searches\n"
            "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
            "  find <term|key:term>... [-l|-j] [--all] search, terms ANDed (mfind);\n"
            "    --all searches every volume\n"
@@ -257,6 +258,8 @@ int Cli::run(int argc, char** argv) {
                                          cargs.data());
         if (cmd == "agg") return cmdAgg(static_cast<int>(cargs.size()),
                                         cargs.data());
+        if (cmd == "search") return cmdSearch(static_cast<int>(cargs.size()),
+                                             cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
                                            cargs.data());
         if (cmd == "users") return cmdUsers(static_cast<int>(cargs.size()),
@@ -1146,6 +1149,61 @@ int Cli::cmdAgg(int argc, char** argv) {
     Json out = api_->itemAggregate(volume_, pipeline);
     std::cout << out.dumpPretty();
     return 0;
+}
+int Cli::cmdSearch(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "search save <name> <query-json> [-l|-j]|"
+                     "search rm <name>|search list|"
+                     "search run <name>\n";
+        return 1;
+    }
+    std::string sub = args[0];
+    args.erase(args.begin());
+    if (sub == "save") {
+        if (args.size() < 2) {
+            std::cerr << "search save <name> <query-json>\n";
+            return 1;
+        }
+        Json query;
+        if (!Json::parse(args[1], query)) {
+            std::cerr << "invalid query JSON\n";
+            return 1;
+        }
+        Json r = api_->searchSave(volume_, args[0], query, "", false);
+        std::cout << "saved search <" << r.get("name").asString() << ">\n";
+        return 0;
+    }
+    if (sub == "rm") {
+        if (args.empty()) {
+            std::cerr << "search rm <name>\n";
+            return 1;
+        }
+        if (!api_->searchDelete(volume_, args[0])) {
+            std::cerr << "no saved search <" << args[0] << ">\n";
+            return 1;
+        }
+        std::cout << "removed\n";
+        return 0;
+    }
+    if (sub == "list") {
+        Json searches = api_->searchList(volume_);
+        for (const auto& e : searches.array())
+            std::cout << e.get("name").asString() << " "
+                      << e.get("query").dump() << "\n";
+        return 0;
+    }
+    if (sub == "run") {
+        if (args.empty()) {
+            std::cerr << "search run <name>\n";
+            return 1;
+        }
+        Json hits = api_->searchRun(volume_, args[0], 0, -1);
+        printItems(hits, hasFlag(args, "-l"), hasFlag(args, "-j"), "");
+        return 0;
+    }
+    std::cerr << "unknown search subcommand: " << sub << "\n";
+    return 1;
 }
 int Cli::cmdHist(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);

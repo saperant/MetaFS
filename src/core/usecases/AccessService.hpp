@@ -66,6 +66,20 @@ public:
                          const std::string& key);
     Json volumeIndexList(const AuthContext& ctx, const std::string& vol);
 
+    // ---- saved searches / smart folders (personas P2 14) ----
+    // Upsert a named query on a volume for the calling user. Replacing
+    // another user's name is denied. query must be a JSON object.
+    Json searchSave(const AuthContext& ctx, const std::string& vol,
+                   const std::string& name, const Json& query,
+                   const std::string& sortKey, bool descending);
+    bool searchDelete(const AuthContext& ctx, const std::string& vol,
+                      const std::string& name);
+    // All saved searches of a volume (any owner): name -> query.
+    Json searchList(const AuthContext& ctx, const std::string& vol);
+    // Execute a saved search by name under the caller's permissions.
+    Json searchRun(const AuthContext& ctx, const std::string& vol,
+                  const std::string& name, int64_t skip, int64_t limit);
+
     // ---- items ----
     Json itemPut(const AuthContext& ctx, const std::string& vol,
                  const std::string& parentUid, const std::string& name,

@@ -204,6 +204,41 @@ Json RemoteAccessApi::volumeIndexList(const std::string& vol) {
     args.set("name", vol);
     return callChecked("volume.indexList", args);
 }
+Json RemoteAccessApi::searchSave(const std::string& vol,
+                                 const std::string& name,
+                                 const Json& query,
+                                 const std::string& sortKey,
+                                 bool descending) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("name", name);
+    args.set("query", query);
+    args.set("sort", sortKey);
+    args.set("descending", descending);
+    return callChecked("search.save", args);
+}
+bool RemoteAccessApi::searchDelete(const std::string& vol,
+                                   const std::string& name) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("name", name);
+    return boolCall("search.delete", args);
+}
+Json RemoteAccessApi::searchList(const std::string& vol) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    return callChecked("search.list", args);
+}
+Json RemoteAccessApi::searchRun(const std::string& vol,
+                               const std::string& name, int64_t skip,
+                               int64_t limit) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("name", name);
+    args.set("skip", static_cast<double>(skip));
+    args.set("limit", static_cast<double>(limit));
+    return callChecked("search.run", args);
+}
 
 // ---- items ----
 

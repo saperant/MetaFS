@@ -150,6 +150,21 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
                                         args.get("key").asString());
     if (method == "volume.indexList")
         return access_->volumeIndexList(ctx, args.get("name").asString());
+    if (method == "search.save")
+        return access_->searchSave(
+            ctx, args.get("vol").asString(), args.get("name").asString(),
+            args.get("query"), args.get("sort").asString(),
+            args.get("descending").asBool(false));
+    if (method == "search.delete")
+        return Json(access_->searchDelete(
+            ctx, args.get("vol").asString(), args.get("name").asString()));
+    if (method == "search.list")
+        return access_->searchList(ctx, args.get("vol").asString());
+    if (method == "search.run")
+        return access_->searchRun(ctx, args.get("vol").asString(),
+                                  args.get("name").asString(),
+                                  args.get("skip").asInt(0),
+                                  args.get("limit").asInt(-1));
 
     std::string vol = args.get("vol").asString();
     if (method == "item.putData") {

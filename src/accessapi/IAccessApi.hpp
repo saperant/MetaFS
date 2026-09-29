@@ -36,6 +36,15 @@ public:
     virtual Json volumeIndexDrop(const std::string& vol,
                                  const std::string& key) = 0;
     virtual Json volumeIndexList(const std::string& vol) = 0;
+    // ---- saved searches / smart folders (personas P2 14) ----
+    virtual Json searchSave(const std::string& vol, const std::string& name,
+                            const Json& query, const std::string& sortKey,
+                            bool descending) = 0;
+    virtual bool searchDelete(const std::string& vol,
+                              const std::string& name) = 0;
+    virtual Json searchList(const std::string& vol) = 0;
+    virtual Json searchRun(const std::string& vol, const std::string& name,
+                          int64_t skip, int64_t limit) = 0;
 
     // ---- items ----
     virtual Json itemPut(const std::string& vol, const std::string& name,

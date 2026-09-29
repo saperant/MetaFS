@@ -55,6 +55,16 @@ public:
     std::optional<std::vector<Item>> itemsByKey(
         const std::string& vol, const std::string& key,
         const std::string& value) override;
+    // ---- saved searches ----
+    bool saveSearch(const std::string& vol, int64_t userId,
+                    const std::string& name, const std::string& query,
+                    const std::string& sortKey, bool descending) override;
+    bool deleteSearch(const std::string& vol, int64_t userId,
+                      const std::string& name) override;
+    std::map<std::string, std::string> volumeSearches(
+        const std::string& vol) override;
+    std::string getSearch(const std::string& vol, int64_t userId,
+                          const std::string& name) override;
 
     // ---- FtsRepository ----
     void index(const std::string& vol, const std::string& uid,

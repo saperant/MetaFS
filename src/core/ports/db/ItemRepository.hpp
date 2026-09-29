@@ -65,6 +65,22 @@ public:
     virtual std::optional<std::vector<Item>> itemsByKey(
         const std::string& vol, const std::string& key,
         const std::string& value) = 0;
+
+    // ---- saved searches / smart folders (personas P2 14) ----
+    // Upsert a named query for a user on a volume. Returns false when a
+    // different user already owns the name.
+    virtual bool saveSearch(const std::string& vol, int64_t userId,
+                            const std::string& name, const std::string& query,
+                            const std::string& sortKey, bool descending) = 0;
+    // Delete a saved search; false when absent or owned by someone else.
+    virtual bool deleteSearch(const std::string& vol, int64_t userId,
+                              const std::string& name) = 0;
+    // All saved searches of a volume: name -> query JSON text.
+    virtual std::map<std::string, std::string> volumeSearches(
+        const std::string& vol) = 0;
+    // One saved search: query JSON text, or empty when absent.
+    virtual std::string getSearch(const std::string& vol, int64_t userId,
+                                  const std::string& name) = 0;
 };
 
 } // namespace metafs::db

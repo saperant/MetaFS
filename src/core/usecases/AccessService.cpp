@@ -611,6 +611,60 @@ Json AccessService::volumeIndexList(const AuthContext& ctx,
     for (const auto& k : items_->listIndexes(vol)) out.push(Json(k));
     return out;
 }
+Json AccessService::searchSave(const AuthContext& ctx, const std::string& vol,
+                               const std::string& name, const Json& query,
+                               const std::string& sortKey, bool descending) {
+    requireVolume(vol);
+    if (name.empty() || name.size() > 128)
+        throw Error(Errc::Invalid, "invalid search name");
+    if (!query.isObject() && !query.isNull())
+        throw Error(Errc::Invalid, "query must be a JSON object");
+    if (!items_->saveSearch(vol, ctx.userId, name, query.dump(), sortKey,
+                            descending))
+        throw Error(Errc::Exists,
+                    "search name already saved by another user: " + name);
+    Json out = Json::makeObject();
+    out.set("name", name);
+    out.set("query", query);
+    out.set("sort", sortKey);
+    out.set("descending", descending);
+    return out;
+}
+
+bool AccessService::searchDelete(const AuthContext& ctx,
+                                 const std::string& vol,
+                                 const std::string& name) {
+    requireVolume(vol);
+    return items_->deleteSearch(vol, ctx.userId, name);
+}
+
+Json AccessService::searchList(const AuthContext& ctx,
+                              const std::string& vol) {
+    requireVolume(vol);
+    Json out = Json::makeArray();
+    for (const auto& kv : items_->volumeSearches(vol)) {
+        Json e = Json::makeObject();
+        e.set("name", kv.first);
+        Json q;
+        if (Json::parse(kv.second, q)) e.set("query", q);
+        out.push(e);
+    }
+    return out;
+}
+
+Json AccessService::searchRun(const AuthContext& ctx, const std::string& vol,
+                             const std::string& name, int64_t skip,
+                             int64_t limit) {
+    requireVolume(vol);
+    std::string text = items_->getSearch(vol, ctx.userId, name);
+    if (text.empty())
+        throw Error(Errc::NoEntry, "no such saved search: " + name);
+    Json query;
+    if (!Json::parse(text, query))
+        throw Error(Errc::Invalid, "corrupt saved search: " + name);
+    return itemFind(ctx, vol, query, "", false, skip, limit);
+}
+
 
 // ---- items --------------------------------------------------------------
 Item AccessService::loadItem(const std::string& vol, const std::string& uid) {
