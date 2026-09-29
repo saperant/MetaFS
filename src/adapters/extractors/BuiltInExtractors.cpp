@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <set>
 #include <string>
 #include <unistd.h>
@@ -187,6 +188,7 @@ public:
         patch.set("height", static_cast<double>(h));
         patch.set("megapixels",
                   (static_cast<double>(w) * static_cast<double>(h)) / 1000000.0);
+        if (mime == "image/jpeg") jpegExif(data, size, patch);
         return patch;
     }
 
@@ -207,6 +209,105 @@ private:
         w = int64_t(d[6]) | (int64_t(d[7]) << 8);
         h = int64_t(d[8]) | (int64_t(d[9]) << 8);
         return true;
+    }
+
+    static uint32_t rd16(const uint8_t* p, bool le) {
+        return le ? (uint32_t(p[0]) | (uint32_t(p[1]) << 8))
+                  : ((uint32_t(p[0]) << 8) | uint32_t(p[1]));
+    }
+
+    static uint32_t rd32(const uint8_t* p, bool le) {
+        return le ? (uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
+                          (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24))
+                  : ((uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) |
+                     (uint32_t(p[2]) << 8) | uint32_t(p[3]));
+    }
+
+    static void jpegExif(const uint8_t* d, size_t n, Json& patch) {
+        size_t pos = 2;
+        while (pos + 3 < n) {
+            if (d[pos] != 0xFF) return;
+            uint8_t marker = d[pos + 1];
+            if (marker == 0xFF) {
+                ++pos;
+                continue;
+            }
+            if (marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) ||
+                marker == 0x01) {
+                pos += 2;
+                continue;
+            }
+            if (marker == 0xD9) return;
+            size_t len = (size_t(d[pos + 2]) << 8) | size_t(d[pos + 3]);
+            if (len < 2 || pos + 2 + len > n) return;
+            if (marker == 0xE1 && pos + 4 + 6 <= n && len >= 8 &&
+                std::memcmp(d + pos + 4, "Exif\0\0", 6) == 0) {
+                size_t payload = len - 2;
+                if (pos + 4 + payload > n) payload = n - (pos + 4);
+                parseExif(d + pos + 10, payload - 6, patch);
+                return;
+            }
+            pos += 2 + len;
+        }
+    }
+
+    static void parseExif(const uint8_t* t, size_t n, Json& patch) {
+        if (n < 8) return;
+        bool le;
+        if (t[0] == 'I' && t[1] == 'I')
+            le = true;
+        else if (t[0] == 'M' && t[1] == 'M')
+            le = false;
+        else
+            return;
+        if (rd16(t + 2, le) != 0x2A) return;
+        uint32_t ifdOff = rd32(t + 4, le);
+        if (ifdOff + 2 > n) return;
+        const uint8_t* ifd = t + ifdOff;
+        uint32_t count = rd16(ifd, le);
+        size_t entryBase = ifdOff + 2;
+        if (entryBase + count * 12u > n) return;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint8_t* e = t + entryBase + i * 12u;
+            uint16_t tag = static_cast<uint16_t>(rd16(e, le));
+            uint16_t type = static_cast<uint16_t>(rd16(e + 2, le));
+            uint32_t val = rd32(e + 8, le);
+            if (tag == 0x0112 && type == 3 && val >= 1 && val <= 8)
+                patch.set("orientation", static_cast<double>(val));
+            if (tag == 0x8769) {
+                if (val + 2 <= n) {
+                    const uint8_t* exifIfd = t + val;
+                    uint32_t ec = rd16(exifIfd, le);
+                    size_t eb = val + 2;
+                    if (eb + ec * 12u <= n) {
+                        for (uint32_t j = 0; j < ec; ++j) {
+                            const uint8_t* ee = t + eb + j * 12u;
+                            uint16_t t2 = static_cast<uint16_t>(rd16(ee, le));
+                            uint16_t ty2 = static_cast<uint16_t>(rd16(ee + 2, le));
+                            uint32_t cnt2 = rd32(ee + 4, le);
+                            uint32_t off2 = rd32(ee + 8, le);
+                            if (t2 == 0x9003 && ty2 == 2 &&
+                                cnt2 <= 20 && off2 + cnt2 <= n) {
+                                std::string dt(
+                                    reinterpret_cast<const char*>(t + off2),
+                                    cnt2);
+                                while (!dt.empty() && (dt.back() == '\0'))
+                                    dt.pop_back();
+                                struct tm tmv {};
+                                if (!dt.empty() &&
+                                    strptime(dt.c_str(), "%Y:%m:%d %H:%M:%S",
+                                             &tmv) != nullptr) {
+                                    time_t epoch = ::timegm(&tmv);
+                                    if (epoch >= 0)
+                                        patch.set("mtime",
+                                                  static_cast<double>(epoch));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     static bool jpegDims(const uint8_t* d, size_t n, int64_t& w, int64_t& h) {

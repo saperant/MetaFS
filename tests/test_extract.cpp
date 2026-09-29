@@ -103,6 +103,68 @@ std::vector<uint8_t> jpegBytes(int width, int height) {
     return d;
 }
 
+std::vector<uint8_t> exifJpegBytes(int width, int height, int orientation,
+                                   const std::string& dateTime,
+                                   bool littleEndian = true) {
+    std::vector<uint8_t> exif{'E', 'x', 'i', 'f', 0, 0};
+    auto put16 = [&](int v) {
+        if (littleEndian) {
+            exif.push_back(static_cast<uint8_t>(v & 0xFF));
+            exif.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        } else {
+            exif.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+            exif.push_back(static_cast<uint8_t>(v & 0xFF));
+        }
+    };
+    auto put32 = [&](uint32_t v) {
+        if (littleEndian) {
+            for (int i = 0; i < 4; ++i)
+                exif.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFF));
+        } else {
+            for (int i = 3; i >= 0; --i)
+                exif.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFF));
+        }
+    };
+    // TIFF header: 8 bytes; IFD0 with 2 entries, then Exif IFD with 1
+    put16(littleEndian ? 0x4949 : 0x4D4D);
+    put16(0x002A);
+    put32(8);
+    // IFD0 at offset 8: 2 entries (Orientation, ExifIFD pointer)
+    put16(2);
+    // entry 1: Orientation (0x0112), SHORT, 1, value inline
+    put16(0x0112); put16(3); put32(1); put32(static_cast<uint32_t>(orientation));
+    // entry 2: ExifIFD (0x8769), LONG, 1, offset = 38 (after next-IFD ptr)
+    put16(0x8769); put16(4); put32(1); put32(38);
+    put32(0);
+    // Exif IFD at offset 34: 1 entry
+    put16(1);
+    // entry: DateTimeOriginal (0x9003), ASCII, 20, offset = 56
+    put16(0x9003); put16(2); put32(20); put32(56);
+    put32(0);
+    // string data at offset 52
+    std::string dt = dateTime;
+    dt.resize(20, '\0');
+    for (char c : dt) exif.push_back(static_cast<uint8_t>(c));
+
+    std::vector<uint8_t> d{0xFF, 0xD8};
+    size_t segLen = exif.size() + 2;
+    d.push_back(0xFF); d.push_back(0xE1);
+    d.push_back(static_cast<uint8_t>((segLen >> 8) & 0xFF));
+    d.push_back(static_cast<uint8_t>(segLen & 0xFF));
+    d.insert(d.end(), exif.begin(), exif.end());
+    d.push_back(0xFF); d.push_back(0xC0);
+    d.push_back(0x00); d.push_back(0x0B);
+    d.push_back(0x08);
+    d.push_back(static_cast<uint8_t>((height >> 8) & 0xFF));
+    d.push_back(static_cast<uint8_t>(height & 0xFF));
+    d.push_back(static_cast<uint8_t>((width >> 8) & 0xFF));
+    d.push_back(static_cast<uint8_t>(width & 0xFF));
+    d.push_back(0x01);
+    d.push_back(0x01); d.push_back(0x11); d.push_back(0x00);
+    d.push_back(0xFF); d.push_back(0xD9);
+    return d;
+}
+
 std::vector<uint8_t> id3Bytes(const std::string& title,
                               const std::string& artist,
                               const std::string& album) {
@@ -290,6 +352,36 @@ TEST(extraction_on_write_trigger_and_manual) {
     Json bad = f.access->itemExtract(adminCtx(), "v", false, {"nonexistent"});
     CHECK(bad.contains("errors"));
     CHECK_EQ(bad.get("errors").size(), size_t(1));
+}
+
+TEST(image_exif_orientation_and_datetime) {
+    Fixture f;
+    std::vector<uint8_t> img =
+        exifJpegBytes(640, 480, 6, "2019:07:20 14:30:00");
+    Json meta = f.put("photo.jpg", img, "image/jpeg");
+    CHECK_EQ(meta.getPath("image.width").asInt(0), int64_t(640));
+    CHECK_EQ(meta.getPath("image.height").asInt(0), int64_t(480));
+    CHECK_EQ(meta.getPath("image.orientation").asInt(0), int64_t(6));
+    // 2019-07-20 14:30:00 UTC
+    CHECK_EQ(meta.getPath("image.mtime").asInt(0), int64_t(1563633000));
+}
+
+TEST(image_exif_big_endian) {
+    Fixture f;
+    std::vector<uint8_t> img =
+        exifJpegBytes(100, 50, 1, "2020:01:02 03:04:05", false);
+    Json meta = f.put("photo.jpg", img, "image/jpeg");
+    CHECK_EQ(meta.getPath("image.orientation").asInt(0), int64_t(1));
+    CHECK_EQ(meta.getPath("image.mtime").asInt(0), int64_t(1577934245));
+}
+
+TEST(image_exif_absent_still_dims) {
+    Fixture f;
+    std::vector<uint8_t> img = jpegBytes(320, 240);
+    Json meta = f.put("plain.jpg", img, "image/jpeg");
+    CHECK_EQ(meta.getPath("image.width").asInt(0), int64_t(320));
+    CHECK(!meta.getPath("image.orientation").isNumber());
+    CHECK(!meta.getPath("image.mtime").isNumber());
 }
 
 TEST(extractor_command_plugin) {
