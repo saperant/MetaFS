@@ -40,6 +40,10 @@ private:
     int cmdMarc(int argc, char** argv);
     int cmdPutRecursive(const std::string& srcDir, const std::string& parent);
     int cmdGetRecursive(const std::string& uid, const std::string& dstDir);
+    int syncTree(const std::string& srcDir, const std::string& parent,
+                 bool sync, bool deleteRemote);
+    void rmTree(const std::string& vol, const std::string& uid);
+    int cmdSync(int argc, char** argv);
     std::map<std::string, std::string> childNames(const std::string& vol,
                                                   const std::string& parent);
     int cmdHist(int argc, char** argv);

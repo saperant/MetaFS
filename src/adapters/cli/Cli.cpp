@@ -159,6 +159,9 @@ void Cli::usage() {
            "  put <src-path> [name] [--parent <uid>] import a file into the "
            "volume\n"           "  put -r <dir> [--parent <uid>]       import a directory tree "
            "(mtime preserved)\n"
+           "  sync -r <dir> [--parent <uid>] [--delete]\n"
+           "                                       delta-sync a directory tree "
+           "(skips unchanged, optional remote deletion)\n"
            "  get <uid> <dst-path>                  export content\n"
            "  get -r <uid> <dst-dir>                export a folder tree "
            "(mtime restored)\n"
@@ -227,6 +230,8 @@ int Cli::run(int argc, char** argv) {
                                         cargs.data());
         if (cmd == "get") return cmdGet(static_cast<int>(cargs.size()),
                                         cargs.data());
+        if (cmd == "sync") return cmdSync(static_cast<int>(cargs.size()),
+                                          cargs.data());
         if (cmd == "rm") return cmdRm(static_cast<int>(cargs.size()),
                                      cargs.data());
         if (cmd == "trash") return cmdTrash(static_cast<int>(cargs.size()),
@@ -671,21 +676,28 @@ std::map<std::string, std::string> Cli::childNames(const std::string& vol,
 }
 
 // ---- recursive tree import/export (P1: bulk migration) ------------------
-// Import a directory tree: create folders, upload files, preserve mtime.
-// Re-running against the same target reuses existing folders by name and
-// re-uploads files (content dedup makes that cheap; the item's mtime is
-// patched to the file's mtime).
-int Cli::cmdPutRecursive(const std::string& srcDir,
-                         const std::string& parentIn) {
-    std::string parent = parentIn.empty() ? "0" : parentIn;
-    struct stat st;
-    if (::stat(srcDir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-        std::cerr << "put -r: not a directory: " << srcDir << "\n";
-        return 1;
-    }
+struct SyncStats {
     int64_t files = 0;
     int64_t dirs = 0;
     int64_t bytes = 0;
+    int64_t skipped = 0;
+    int64_t deleted = 0;
+};
+
+// Import or delta-sync a directory tree. In sync mode a file whose name,
+// size and mtime match the stored item is skipped; with deleteRemote,
+// remote children missing from the source move to trash. Re-running is
+// idempotent: existing folders are reused by name.
+int Cli::syncTree(const std::string& srcDir, const std::string& parentIn,
+                  bool sync, bool deleteRemote) {
+    std::string parent = parentIn.empty() ? "0" : parentIn;
+    struct stat st;
+    if (::stat(srcDir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        std::cerr << (sync ? "sync -r" : "put -r") << ": not a directory: "
+                  << srcDir << "\n";
+        return 1;
+    }
+    SyncStats s;
     // stack of (filesystem path, volume parent uid)
     std::vector<std::pair<std::string, std::string>> stack;
     stack.push_back({srcDir, parent});
@@ -695,31 +707,52 @@ int Cli::cmdPutRecursive(const std::string& srcDir,
         auto children = childNames(volume_, volParent);
         DIR* d = ::opendir(dirPath.c_str());
         if (!d) {
-            std::cerr << "put -r: cannot open " << dirPath << "\n";
+            std::cerr << (sync ? "sync -r" : "put -r") << ": cannot open "
+                      << dirPath << "\n";
             continue;
         }
         struct dirent* e;
         std::vector<std::string> subdirs;
+        std::set<std::string> srcNames;
         while ((e = ::readdir(d)) != nullptr) {
             std::string name = e->d_name;
             if (name == "." || name == "..") continue;
             std::string full = dirPath + "/" + name;
             struct stat es;
             if (::stat(full.c_str(), &es) != 0) continue;
+            srcNames.insert(name);
             if (S_ISDIR(es.st_mode)) {
                 subdirs.push_back(name);
             } else if (S_ISREG(es.st_mode)) {
+                auto it = children.find(name);
+                if (sync && it != children.end()) {
+                    Json cur = api_->itemMeta(volume_, it->second);
+                    if (cur.get("size").asInt(-1) ==
+                            static_cast<int64_t>(es.st_size) &&
+                        cur.get("mtime").asInt(-1) ==
+                            static_cast<int64_t>(es.st_mtime)) {
+                        ++s.skipped;
+                        continue;
+                    }
+                }
                 Json meta = api_->itemPut(volume_, name, volParent, full);
                 // preserve mtime (and record source path for provenance)
                 Json patch = Json::makeObject();
                 patch.set("mtime", static_cast<double>(es.st_mtime));
                 api_->itemMetaSet(volume_, meta.get("uid").asString(), patch,
                                   {});
-                ++files;
-                bytes += es.st_size;
+                ++s.files;
+                s.bytes += es.st_size;
             }
         }
         ::closedir(d);
+        if (deleteRemote) {
+            for (const auto& [name, uid] : children) {
+                if (srcNames.count(name)) continue;
+                rmTree(volume_, uid);
+                ++s.deleted;
+            }
+        }
         for (const auto& name : subdirs) {
             std::string full = dirPath + "/" + name;
             std::string uid;
@@ -730,13 +763,51 @@ int Cli::cmdPutRecursive(const std::string& srcDir,
                 Json meta = api_->itemMkdir(volume_, name, volParent);
                 uid = meta.get("uid").asString();
             }
-            ++dirs;
+            ++s.dirs;
             stack.push_back({full, uid});
         }
     }
-    std::cout << "imported " << files << " file(s), " << dirs
-              << " folder(s), " << formatSize(bytes) << "\n";
+    if (sync) {
+        std::cout << "synced " << s.files << " file(s), " << s.skipped
+                  << " skipped, " << s.deleted << " deleted, " << s.dirs
+                  << " folder(s), " << formatSize(s.bytes) << "\n";
+    } else {
+        std::cout << "imported " << s.files << " file(s), " << s.dirs
+                  << " folder(s), " << formatSize(s.bytes) << "\n";
+    }
     return 0;
+}
+
+int Cli::cmdPutRecursive(const std::string& srcDir,
+                         const std::string& parentIn) {
+    return syncTree(srcDir, parentIn, false, false);
+}
+
+// Move an item and (for folders) all descendants to trash, so --delete
+// can mirror a source that dropped a whole subtree.
+void Cli::rmTree(const std::string& vol, const std::string& uid) {
+    Json meta = api_->itemMeta(vol, uid);
+    if (meta.get("type").asString() == "folder") {
+        Json kids = api_->itemList(vol, uid);
+        for (const auto& kid : kids.array())
+            rmTree(vol, kid.get("uid").asString());
+    }
+    api_->itemRm(vol, uid);
+}
+
+int Cli::cmdSync(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (hasFlag(args, "-r")) {
+        bool deleteRemote = hasFlag(args, "--delete");
+        if (args.empty()) {
+            std::cerr << "sync -r <dir> [--parent <uid>] [--delete]\n";
+            return 1;
+        }
+        std::string parent = optValue(args, "--parent", "0");
+        return syncTree(args[0], parent, true, deleteRemote);
+    }
+    std::cerr << "sync -r <dir> [--parent <uid>] [--delete]\n";
+    return 1;
 }
 
 // Export a folder tree to a local directory (mtime restored from items).
