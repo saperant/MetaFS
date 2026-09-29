@@ -649,7 +649,14 @@ int Cli::cmdPut(int argc, char** argv) {
         return cmdPutRecursive(args[0], optValue(args, "--parent", "0"));
     }
     if (args.empty()) {
-        std::cerr << "put <src-path> [name] [--parent <uid>]\n";
+        std::cerr << "put <src-path> [name] [--parent <uid>] "
+                     "[--on-conflict=replace|rename|skip]\n";
+        return 1;
+    }
+    std::string onConflict = optValue(args, "--on-conflict", "replace");
+    if (onConflict != "replace" && onConflict != "rename" &&
+        onConflict != "skip") {
+        std::cerr << "--on-conflict must be replace, rename or skip\n";
         return 1;
     }
     std::string src = args[0];
@@ -658,6 +665,67 @@ int Cli::cmdPut(int argc, char** argv) {
     std::string parent = optValue(args, "--parent", "0");
     if (parent == "0" && args.size() > 2 && args[2].rfind("--", 0) != 0) {
         parent = args[2];
+    }
+    // duplicate-name handling: an existing item with the same name in the
+    // same parent would otherwise be superseded silently. Interactive
+    // callers get a merge prompt; scripts pass --on-conflict explicitly.
+    bool exists = false;
+    int64_t oldVersion = 0;
+    std::string oldUid;
+    Json existingItems = api_->itemList(volume_, parent);
+    for (const auto& it : existingItems.array()) {
+        if (it.get("name").asString() == name &&
+            it.get("type").asString() != "folder") {
+            exists = true;
+            oldUid = it.get("uid").asString();
+            oldVersion = it.get("version").asInt(0);
+        }
+    }
+    if (exists && onConflict == "replace" && ::isatty(0)) {
+        std::cout << name << " already exists in this folder (uid=" << oldUid
+                  << ", version=" << oldVersion << ").\n";
+        std::cout << "[r]eplace (version chain), re[n]ame, [s]kip, [q]uit? ";
+        std::cout.flush();
+        std::string choice;
+        std::getline(std::cin, choice);
+        if (!choice.empty()) {
+            char c = static_cast<char>(std::tolower(
+                static_cast<unsigned char>(choice[0])));
+            if (c == 'n') onConflict = "rename";
+            else if (c == 's') onConflict = "skip";
+            else if (c == 'q') return 1;
+        }
+    }
+    if (exists && onConflict == "skip") {
+        std::cout << "skipped " << name << " (exists, uid=" << oldUid
+                  << ")\n";
+        return 0;
+    }
+    if (exists && onConflict == "rename") {
+        std::string base = name;
+        std::string ext;
+        size_t dot = name.rfind('.');
+        if (dot != std::string::npos && dot > 0) {
+            base = name.substr(0, dot);
+            ext = name.substr(dot);
+        }
+        int n = 2;
+        std::string candidate;
+        Json siblings = api_->itemList(volume_, parent);
+        do {
+            candidate = base + " (" + std::to_string(n) + ")" + ext;
+            ++n;
+            bool taken = false;
+            for (const auto& it : siblings.array()) {
+                if (it.get("name").asString() == candidate) {
+                    taken = true;
+                    break;
+                }
+            }
+            if (!taken) break;
+        } while (n < 1000);
+        std::cout << "renamed to " << candidate << "\n";
+        name = candidate;
     }
     Json meta = api_->itemPut(volume_, name, parent, src);
     std::cout << "stored " << name << " uid=" << meta.get("uid").asString()

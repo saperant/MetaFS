@@ -249,6 +249,55 @@ TEST(cli_sync_delete_mirrors_source) {
         }
 }
 
+TEST(cli_put_duplicate_name_conflict_options) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/note.txt", "original");
+    CHECK_EQ(f.run({"put", src + "/note.txt"}), 0);
+    std::string firstUid;
+    Json listed = f.api->itemList("v", "0");
+    for (const auto& it : listed.array()) {
+        if (it.get("name").asString() == "note.txt")
+            firstUid = it.get("uid").asString();
+    }
+    CHECK(!firstUid.empty());
+
+    // --on-conflict=skip leaves the item untouched
+    writeFile(src + "/note.txt", "changed");
+    CHECK_EQ(f.run({"put", src + "/note.txt", "--on-conflict=skip"}), 0);
+    Json meta = f.api->itemMeta("v", firstUid);
+    CHECK_EQ(meta.get("version").asInt(1), 1);
+
+    // --on-conflict=rename stores a sibling, old item survives
+    CHECK_EQ(f.run({"put", src + "/note.txt", "--on-conflict=rename"}), 0);
+    bool sawOriginal = false, sawRenamed = false;
+    Json siblings = f.api->itemList("v", "0");
+    for (const auto& it : siblings.array()) {
+        if (it.get("name").asString() == "note.txt") sawOriginal = true;
+        if (it.get("name").asString() == "note (2).txt") sawRenamed = true;
+    }
+    CHECK(sawOriginal);
+    CHECK(sawRenamed);
+
+    // default (non-interactive) replaces: new content supersedes the old
+    // revision, version chain bumps to 2
+    writeFile(src + "/note.txt", "changed again");
+    CHECK_EQ(f.run({"put", src + "/note.txt"}), 0);
+    Json root = f.api->itemList("v", "0");
+    for (const auto& it : root.array()) {
+        if (it.get("name").asString() == "note.txt") {
+            CHECK_EQ(f.api->itemMeta("v", it.get("uid").asString())
+                         .get("version")
+                         .asInt(1),
+                     2);
+            CHECK(it.get("uid").asString() != firstUid);
+        }
+    }
+
+    // invalid policy is rejected
+    CHECK(f.run({"put", src + "/note.txt", "--on-conflict=bogus"}) != 0);
+}
+
 TEST(cli_find_all_searches_every_volume) {
     Fixture f;
     // a second volume for the fan-out

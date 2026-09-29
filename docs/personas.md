@@ -80,9 +80,14 @@ a reportable check [now].
 | Git LFS | wrong tool: every change rewrites history, no metadata queries, terrible at binary blobs at this scale |
 
 **Gaps for this persona**: bulk import of directory trees is file-by-file
-(`put` takes one path) — needs a recursive import [gap]; no `marc` archive
+(`put` takes one path) — ~~needs a recursive import [gap]~~ **fixed**:
+`put -r` imports whole trees [now]; no `marc` archive
 format yet for cold off-volume backups [spec]; duplicate *name* handling
-trashes the old file [now] rather than surfacing a merge prompt [gap].
+trashes the old file [now] rather than ~~surfacing a merge prompt [gap]~~
+**fixed**: `put` now surfaces the conflict — interactively it prompts
+(replace / rename / skip / quit), and scripts get
+`--on-conflict=replace|rename|skip`; `rename` stores a sibling
+(`name (2).ext`), `skip` leaves the existing item untouched [now].
 
 ## Persona 2 — The Student ("My notes, slides, and essays per course")
 
