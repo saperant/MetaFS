@@ -97,6 +97,14 @@ public:
     Json itemHistogram(const AuthContext& ctx, const std::string& vol,
                        const std::string& key, double rangeStart, double rangeEnd,
                        int64_t buckets);
+    // Aggregation pipeline (spec programming.md section 5, personas P2 9):
+    // stages $match/$project/$unwind/$group/$sort/$limit/$skip/$sample with
+    // accumulators $sum/$avg/$min/$max/$push/$addToSet and $-expressions
+    // ($field refs, $add/$subtract/$multiply/$divide/$toLower/$toUpper/
+    // $concat/$literal). Returns the resulting documents as a JSON array.
+    Json itemAggregate(const AuthContext& ctx, const std::string& vol,
+                       const Json& pipeline);
+
     Json itemRename(const AuthContext& ctx, const std::string& vol,
                     const std::string& uid, const std::string& newName);
     Json itemMove(const AuthContext& ctx, const std::string& vol,

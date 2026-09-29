@@ -1,6 +1,7 @@
 #include "core/usecases/AccessService.hpp"
 #include <algorithm>
 #include <atomic>
+#include <random>
 #include <cctype>
 #include <cstdio>
 #include <ctime>
@@ -47,6 +48,158 @@ bool textMime(const std::string& mime) {
            mime == "text/markdown" || mime == "text/css" ||
            mime == "text/xml" || mime == "application/json";
 }
+
+// ---- aggregation pipeline (spec programming.md section 5, personas P2 9) ----
+
+Json aggDeepCopy(const Json& v) {
+    if (v.isArray()) {
+        Json out = Json::makeArray();
+        for (const auto& e : v.array()) out.push(aggDeepCopy(e));
+        return out;
+    }
+    if (v.isObject()) {
+        Json out = Json::makeObject();
+        for (const auto& kv : v.object())
+            out.set(kv.first, aggDeepCopy(kv.second));
+        return out;
+    }
+    return v;
+}
+
+struct Accum {
+    std::string op;
+    double sum = 0;
+    double count = 0;
+    double minv = 0;
+    double maxv = 0;
+    bool seen = false;
+    bool setMode = false;
+    std::vector<Json> values;
+};
+
+Json exprValue(const Json& e, const Json& doc) {
+    if (e.isString()) {
+        const std::string& s = e.asString();
+        if (!s.empty() && s[0] == '$') return doc.getPath(s.substr(1));
+        return e;
+    }
+    if (e.isObject() && e.size() == 1) {
+        for (const auto& kv : e.object()) {
+            const std::string& op = kv.first;
+            const Json& arg = kv.second;
+            if (op.size() < 2 || op[0] != '$') break;
+            if (op == "$literal") return arg;
+            if (op == "$add" && arg.isArray()) {
+                double r = 0;
+                for (const auto& a : arg.array())
+                    r += exprValue(a, doc).asNumber(0);
+                return Json(r);
+            }
+            if (op == "$subtract" && arg.isArray() && arg.size() == 2)
+                return Json(exprValue(arg.array()[0], doc).asNumber(0) -
+                            exprValue(arg.array()[1], doc).asNumber(0));
+            if (op == "$multiply" && arg.isArray()) {
+                double r = 1;
+                for (const auto& a : arg.array())
+                    r *= exprValue(a, doc).asNumber(1);
+                return Json(r);
+            }
+            if (op == "$divide" && arg.isArray() && arg.size() == 2) {
+                double d = exprValue(arg.array()[1], doc).asNumber(0);
+                if (d == 0) throw Error(Errc::Invalid, "$divide by zero");
+                return Json(exprValue(arg.array()[0], doc).asNumber(0) / d);
+            }
+            if (op == "$toLower")
+                return Json(toLower(exprValue(arg, doc).asString("")));
+            if (op == "$toUpper") {
+                std::string s = exprValue(arg, doc).asString("");
+                std::transform(s.begin(), s.end(), s.begin(),
+                               [](unsigned char c) {
+                                   return static_cast<char>(std::toupper(c));
+                               });
+                return Json(s);
+            }
+            if (op == "$concat" && arg.isArray()) {
+                std::string r;
+                for (const auto& a : arg.array())
+                    r += exprValue(a, doc).asString("");
+                return Json(r);
+            }
+            break;
+        }
+    }
+    return e;
+}
+
+void accumStep(Accum& a, const Json& expr, const Json& doc) {
+    if (a.op == "$sum") {
+        a.sum += exprValue(expr, doc).asNumber(0);
+    } else if (a.op == "$avg") {
+        Json v = exprValue(expr, doc);
+        if (!v.isNull()) {
+            a.sum += v.asNumber(0);
+            a.count += 1;
+        }
+    } else if (a.op == "$min" || a.op == "$max") {
+        Json v = exprValue(expr, doc);
+        if (!v.isNull()) {
+            double x = v.asNumber(0);
+            if (!a.seen) {
+                a.minv = a.maxv = x;
+                a.seen = true;
+            } else if (a.op == "$min") {
+                if (x < a.minv) a.minv = x;
+            } else if (x > a.maxv) {
+                a.maxv = x;
+            }
+        }
+    } else if (a.op == "$push" || a.op == "$addToSet") {
+        a.setMode = (a.op == "$addToSet");
+        a.values.push_back(exprValue(expr, doc));
+    }
+}
+
+Json accumResult(const Accum& a) {
+    if (a.op == "$sum") return Json(a.sum);
+    if (a.op == "$avg") return Json(a.count > 0 ? a.sum / a.count : 0);
+    if (a.op == "$min") return Json(a.seen ? a.minv : 0);
+    if (a.op == "$max") return Json(a.seen ? a.maxv : 0);
+    Json arr = Json::makeArray();
+    if (a.setMode) {
+        std::set<std::string> seen;
+        for (const auto& v : a.values) {
+            if (seen.insert(v.dump()).second) arr.push(v);
+        }
+    } else {
+        for (const auto& v : a.values) arr.push(v);
+    }
+    return arr;
+}
+
+std::vector<Json> aggUnwind(const std::vector<Json>& docs, const std::string& path) {
+    std::vector<Json> out;
+    for (const auto& doc : docs) {
+        Json v = doc.getPath(path);
+        if (v.isArray()) {
+            for (const auto& e : v.array()) {
+                Json d = aggDeepCopy(doc);
+                d.setPath(path, aggDeepCopy(e));
+                out.push_back(d);
+            }
+        } else if (!v.isNull()) {
+            out.push_back(doc);
+        }
+    }
+    return out;
+}
+
+bool aggLess(const Json& a, const Json& b) {
+    if (a.isString() && b.isString()) return a.asString() < b.asString();
+    double x = a.asNumber(0);
+    double y = b.asNumber(0);
+    return x < y;
+}
+
 } // namespace
 AccessService::AccessService(std::shared_ptr<db::ItemRepository> items,
                              std::shared_ptr<db::FtsRepository> fts,
@@ -939,6 +1092,183 @@ Json AccessService::itemHistogram(const AuthContext& ctx, const std::string& vol
         }
         out.set("buckets", bars);
     }
+    return out;
+}
+Json AccessService::itemAggregate(const AuthContext& ctx,
+                                   const std::string& vol,
+                                   const Json& pipeline) {
+    requireVolume(vol);
+    if (!pipeline.isArray())
+        throw Error(Errc::Invalid, "pipeline must be an array of stages");
+    std::vector<Json> docs;
+    bool matched = false;
+    for (const auto& item : items_->allItems(vol, false)) {
+        Json meta = aggDeepCopy(item.meta());
+        meta.set("uid", item.uid());
+        docs.push_back(meta);
+    }
+    for (const auto& stage : pipeline.array()) {
+        if (!stage.isObject() || stage.size() != 1)
+            throw Error(Errc::Invalid,
+                         "each pipeline stage must be a single-key object");
+        const std::string& name = stage.object().begin()->first;
+        const Json& arg = stage.object().begin()->second;
+        if (name == "$match") {
+            Query q(expandLocationQuery(arg));
+            std::vector<Json> kept;
+            for (const auto& d : docs)
+                if (q.matches(d)) kept.push_back(d);
+            docs = std::move(kept);
+            matched = true;
+        } else if (name == "$project") {
+            std::vector<Json> out;
+            for (const auto& d : docs) {
+                Json p = Json::makeObject();
+                for (const auto& kv : arg.object()) {
+                    if (kv.first == "_id") continue;
+                    if (kv.second.isBool()) {
+                        if (kv.second.asBool(false)) {
+                            Json v = d.getPath(kv.first);
+                            if (!v.isNull()) p.setPath(kv.first, v);
+                        }
+                    } else {
+                        p.setPath(kv.first, exprValue(kv.second, d));
+                    }
+                }
+                if (!arg.contains("_id")) p.set("_id", d.get("uid"));
+                out.push_back(p);
+            }
+            docs = std::move(out);
+        } else if (name == "$unwind") {
+            std::string path = arg.isString() ? arg.asString() : "";
+            if (path.size() < 2 || path[0] != '$')
+                throw Error(Errc::Invalid, "$unwind needs a \"$path\"");
+            docs = aggUnwind(docs, path.substr(1));
+        } else if (name == "$group") {
+            if (!arg.isObject() || !arg.contains("_id"))
+                throw Error(Errc::Invalid, "$group needs an _id");
+            Json idExpr = arg.get("_id");
+            std::map<std::string, std::vector<Accum>> groups;
+            std::map<std::string, Json> groupIds;
+            std::map<std::string, size_t> fieldIndex;
+            for (const auto& kv : arg.object()) {
+                if (kv.first == "_id") continue;
+                if (!kv.second.isObject() || kv.second.size() != 1 ||
+                    kv.second.object().begin()->first.size() < 2 ||
+                    kv.second.object().begin()->first[0] != '$')
+                    throw Error(Errc::Invalid,
+                                "accumulator must be { $op: expr }");
+                static const std::set<std::string> kAccums = {
+                    "$sum", "$avg", "$min", "$max", "$push", "$addToSet"};
+                if (!kAccums.count(kv.second.object().begin()->first))
+                    throw Error(Errc::Invalid,
+                                "unknown accumulator: " +
+                                    kv.second.object().begin()->first);
+            }
+            size_t nFields = 0;
+            for (const auto& kv : arg.object()) {
+                if (kv.first == "_id") continue;
+                fieldIndex[kv.first] = nFields++;
+            }
+            for (const auto& d : docs) {
+                bool nullId = idExpr.isNull();
+                Json idv =
+                    !nullId && idExpr.isString() && !idExpr.asString().empty() &&
+                            idExpr.asString()[0] == '$'
+                        ? d.getPath(idExpr.asString().substr(1))
+                        : (nullId ? Json("") : exprValue(idExpr, d));
+                if (idv.isNull()) continue;
+                std::string key =
+                    nullId ? std::string("\0null") : idv.dump();
+                if (nullId) idv = Json();
+                auto& accums = groups[key];
+                if (accums.empty()) {
+                    accums.resize(nFields);
+                    for (const auto& kv : arg.object()) {
+                        if (kv.first == "_id") continue;
+                        accums[fieldIndex[kv.first]].op =
+                            kv.second.object().begin()->first;
+                    }
+                    groupIds[key] = idv;
+                }
+                for (const auto& kv : arg.object()) {
+                    if (kv.first == "_id") continue;
+                    accumStep(accums[fieldIndex[kv.first]],
+                              kv.second.object().begin()->second, d);
+                }
+            }
+            std::vector<Json> out;
+            for (const auto& kv : groups) {
+                Json g = Json::makeObject();
+                Json gid = groupIds[kv.first];
+                if (kv.first == "\0null") gid = Json();
+                g.set("_id", gid);
+                for (const auto& f : fieldIndex)
+                    g.set(f.first, accumResult(kv.second[f.second]));
+                out.push_back(g);
+            }
+            docs = std::move(out);
+        } else if (name == "$sort") {
+            for (const auto& kv : arg.object()) {
+                int dir = kv.second.asInt(1) >= 0 ? 1 : -1;
+                const std::string& key = kv.first;
+                std::stable_sort(
+                    docs.begin(), docs.end(),
+                    [key, dir](const Json& a, const Json& b) {
+                        Json x = a.getPath(key);
+                        Json y = b.getPath(key);
+                        bool less = aggLess(x, y);
+                        return dir < 0 ? !less && x != y : less;
+                    });
+            }
+        } else if (name == "$limit") {
+            int64_t n = arg.asInt(0);
+            if (n < 0) n = 0;
+            if (static_cast<int64_t>(docs.size()) > n)
+                docs.resize(static_cast<size_t>(n));
+        } else if (name == "$skip") {
+            int64_t n = arg.asInt(0);
+            if (n > 0)
+                docs.erase(docs.begin(),
+                           docs.begin() +
+                               std::min<size_t>(static_cast<size_t>(n),
+                                                docs.size()));
+        } else if (name == "$sample") {
+            int64_t n = arg.asInt(0);
+            if (n >= 0 && static_cast<int64_t>(docs.size()) > n) {
+                std::mt19937_64 rng(static_cast<uint64_t>(::time(nullptr)) ^
+                                    docs.size());
+                std::shuffle(docs.begin(), docs.end(), rng);
+                docs.resize(static_cast<size_t>(n));
+            }
+        } else {
+            throw Error(Errc::Invalid, "unknown pipeline stage: " + name);
+        }
+    }
+    if (!matched) {
+        std::set<std::string> visible;
+        for (const auto& item : items_->allItems(vol, false)) {
+            checkRead(ctx, vol, item);
+            visible.insert(item.uid());
+        }
+        std::set<std::string> outUids;
+        std::vector<Json> out;
+        for (auto& d : docs) {
+            if (d.contains("uid")) {
+                const std::string uid = d.get("uid").asString();
+                if (visible.count(uid) == 0) continue;
+                if (!outUids.insert(uid).second) continue;
+                d.remove("uid");
+            }
+            out.push_back(d);
+        }
+        docs = std::move(out);
+    } else {
+        for (auto& d : docs)
+            if (d.contains("uid")) d.remove("uid");
+    }
+    Json out = Json::makeArray();
+    for (const auto& d : docs) out.push(d);
     return out;
 }
 Json AccessService::itemRename(const AuthContext& ctx, const std::string& vol,

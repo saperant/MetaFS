@@ -350,6 +350,13 @@ Json RemoteAccessApi::itemHistogram(const std::string& vol,
     args.set("buckets", static_cast<double>(buckets));
     return callChecked("item.histogram", args);
 }
+Json RemoteAccessApi::itemAggregate(const std::string& vol,
+                                    const Json& pipeline) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("pipeline", pipeline);
+    return callChecked("item.aggregate", args);
+}
 
 Json RemoteAccessApi::itemRename(const std::string& vol, const std::string& uid,
                                  const std::string& newName) {

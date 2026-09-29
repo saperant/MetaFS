@@ -43,6 +43,7 @@ private:
     std::map<std::string, std::string> childNames(const std::string& vol,
                                                   const std::string& parent);
     int cmdHist(int argc, char** argv);
+    int cmdAgg(int argc, char** argv);
     int cmdLogin(int argc, char** argv);
     int cmdUsers(int argc, char** argv);
     int cmdQuota(int argc, char** argv);

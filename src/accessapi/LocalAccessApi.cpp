@@ -222,6 +222,9 @@ Json LocalAccessApi::itemHistogram(const std::string& vol,
     return access_->itemHistogram(ambientContext(), vol, key, rangeStart,
                                    rangeEnd, buckets);
 }
+Json LocalAccessApi::itemAggregate(const std::string& vol, const Json& pipeline) {
+    return access_->itemAggregate(ambientContext(), vol, pipeline);
+}
 
 Json LocalAccessApi::itemRename(const std::string& vol, const std::string& uid,
                                 const std::string& newName) {
