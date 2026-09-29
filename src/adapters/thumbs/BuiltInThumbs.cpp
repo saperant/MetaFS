@@ -146,10 +146,10 @@ bool pngDecode(const uint8_t* data, size_t size, Image& out) {
     if (colorType == 6) channels = 4;
 
     int bppBits = channels * bitDepth;
-    size_t rowBytes = (static_cast<size_t>(width) * bppBits + 7) / 8;
+    size_t rowBytes = (static_cast<size_t>(width) * static_cast<size_t>(bppBits) + 7) / 8;
     size_t fbpp = static_cast<size_t>(bppBits / 8);
     if (fbpp == 0) fbpp = 1;
-    size_t rawSize = (rowBytes + 1) * height;
+    size_t rawSize = (rowBytes + 1) * static_cast<size_t>(height);
 #ifdef METAFS_HAVE_ZLIB
     uLongf decoded = static_cast<uLongf>(rawSize);
     std::vector<uint8_t> raw(rawSize);
@@ -201,7 +201,7 @@ bool pngDecode(const uint8_t* data, size_t size, Image& out) {
     // extract to 8-bit RGBA
     out.width = static_cast<int>(width);
     out.height = static_cast<int>(height);
-    out.rgba.assign(static_cast<size_t>(width) * height * 4, 0xFF);
+    out.rgba.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0xFF);
     auto sample = [&](const uint8_t* row, uint32_t x) -> uint64_t {
         switch (bitDepth) {
         case 16: return (uint64_t(row[x * 2]) << 8) | row[x * 2 + 1];
@@ -277,7 +277,7 @@ bool pngDecode(const uint8_t* data, size_t size, Image& out) {
                 break;
             }
             }
-            size_t dst = (static_cast<size_t>(y) * width + x) * 4;
+            size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4;
             out.rgba[dst] = r;
             out.rgba[dst + 1] = g;
             out.rgba[dst + 2] = b;
@@ -310,14 +310,14 @@ void pngChunk(std::vector<uint8_t>& out, const char type[4],
 
 bool pngEncode(const Image& img, std::vector<uint8_t>& out) {
     if (img.width <= 0 || img.height <= 0) return false;
-    if (img.rgba.size() != static_cast<size_t>(img.width) * img.height * 4)
+    if (img.rgba.size() != static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4)
         return false;
     size_t rowBytes = static_cast<size_t>(img.width) * 4;
     std::vector<uint8_t> raw;
-    raw.reserve((rowBytes + 1) * img.height);
+    raw.reserve((rowBytes + 1) * static_cast<size_t>(img.height));
     for (int y = 0; y < img.height; ++y) {
         raw.push_back(0);  // filter: none
-        const uint8_t* row = img.rgba.data() + y * rowBytes;
+        const uint8_t* row = img.rgba.data() + static_cast<size_t>(y) * rowBytes;
         raw.insert(raw.end(), row, row + rowBytes);
     }
     std::vector<uint8_t> comp;
@@ -420,7 +420,7 @@ bool gifDecode(const uint8_t* data, size_t size, Image& out) {
     auto resetTable = [&]() {
         std::fill(table.begin(), table.end(), std::vector<uint8_t>());
         for (int i = 0; i < clear; ++i)
-            table[i] = {static_cast<uint8_t>(i)};
+            table[static_cast<size_t>(i)] = {static_cast<uint8_t>(i)};
         dictSize = eoi + 1;
         codeSize = minCodeSize + 1;
     };
@@ -447,8 +447,8 @@ bool gifDecode(const uint8_t* data, size_t size, Image& out) {
             continue;
         }
         std::vector<uint8_t> entry;
-        if (code < dictSize && !table[code].empty()) {
-            entry = table[code];
+        if (code < dictSize && !table[static_cast<size_t>(code)].empty()) {
+            entry = table[static_cast<size_t>(code)];
         } else if (code == dictSize && !prev.empty()) {
             entry = prev;
             entry.push_back(prev[0]);
@@ -456,10 +456,10 @@ bool gifDecode(const uint8_t* data, size_t size, Image& out) {
             break;  // corrupt stream
         }
         pixels.insert(pixels.end(), entry.begin(), entry.end());
-        if (!prev.empty() && dictSize < 4096) {
+        if (!prev.empty() && dictSize < static_cast<int>(table.size())) {
             std::vector<uint8_t> nc = prev;
             nc.push_back(entry[0]);
-            table[dictSize++] = nc;
+            table[static_cast<size_t>(dictSize++)] = nc;
             if (dictSize == (1 << codeSize) && codeSize < 12) ++codeSize;
         }
         prev = entry;
@@ -471,11 +471,11 @@ bool gifDecode(const uint8_t* data, size_t size, Image& out) {
         std::min(pixels.size(), static_cast<size_t>(width) * height);
     for (size_t i = 0; i < count; ++i) {
         uint8_t idx = pixels[i];
-        if (idx * 3 + 2 >= colorTable.size()) continue;
+        if (static_cast<size_t>(idx) * 3 + 2 >= colorTable.size()) continue;
         size_t dst = i * 4;
-        out.rgba[dst] = colorTable[idx * 3];
-        out.rgba[dst + 1] = colorTable[idx * 3 + 1];
-        out.rgba[dst + 2] = colorTable[idx * 3 + 2];
+        out.rgba[dst] = colorTable[static_cast<size_t>(idx) * 3];
+        out.rgba[dst + 1] = colorTable[static_cast<size_t>(idx) * 3 + 1];
+        out.rgba[dst + 2] = colorTable[static_cast<size_t>(idx) * 3 + 2];
         out.rgba[dst + 3] = 0xFF;
     }
     return true;
@@ -559,11 +559,11 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                 if (pq == 1) {
                     if (p + 128 > bodyLen) return false;
                     for (int i = 0; i < 64; ++i)
-                        qTables[tq][i] = body[p + i * 2];
+                        qTables[tq][static_cast<size_t>(i)] = body[p + static_cast<size_t>(i) * 2];
                     p += 128;
                 } else {
                     if (p + 64 > bodyLen) return false;
-                    for (int i = 0; i < 64; ++i) qTables[tq][i] = body[p + i];
+                    for (int i = 0; i < 64; ++i) qTables[tq][static_cast<size_t>(i)] = body[p + static_cast<size_t>(i)];
                     p += 64;
                 }
                 qPresent[tq] = true;
@@ -577,7 +577,7 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
             if (width > 32768 || height > 32768) return false;
             if (comps < 1 || comps > 4) return false;
             for (int c = 0; c < comps; ++c) {
-                size_t off = 6 + 3 * c;
+                size_t off = 6 + 3 * static_cast<size_t>(c);
                 compId[c] = body[off];
                 hSamp[c] = body[off + 1] >> 4;
                 vSamp[c] = body[off + 1] & 0x0F;
@@ -597,13 +597,13 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                 HuffTable& t = tc == 0 ? dcTables[th] : acTables[th];
                 int total = 0;
                 for (int i = 0; i < 16; ++i) {
-                    t.counts[i + 1] = body[p + i];
-                    total += body[p + i];
+                    t.counts[static_cast<size_t>(i) + 1] = body[p + static_cast<size_t>(i)];
+                    total += body[p + static_cast<size_t>(i)];
                 }
                 p += 16;
-                if (p + total > bodyLen) return false;
+                if (static_cast<size_t>(p) + static_cast<size_t>(total) > bodyLen) return false;
                 t.values.assign(body + p, body + p + total);
-                p += total;
+                p += static_cast<size_t>(total);
                 t.build();
                 if (tc == 0)
                     dcPresent[th] = true;
@@ -618,7 +618,7 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
             int scanComps = body[0];
             if (scanComps != comps) return false;
             for (int c = 0; c < scanComps; ++c) {
-                size_t off = 1 + 2 * c;
+                size_t off = 1 + 2 * static_cast<size_t>(c);
                 uint8_t id = body[off];
                 int slot = -1;
                 for (int k = 0; k < comps; ++k)
@@ -627,7 +627,7 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                 compDcSel[slot] = body[off + 1] >> 4;
                 compAcSel[slot] = body[off + 1] & 0x0F;
             }
-            size_t scanHead = 1 + 2 * scanComps + 3;
+            size_t scanHead = 1 + 2 * static_cast<size_t>(scanComps) + 3;
             if (pos + 2 + scanHead > size) return false;
             const uint8_t* scanData = data + pos + 2 + scanHead;
             size_t scanSize = size - (pos + 2 + scanHead);
@@ -700,7 +700,7 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                         if (idx < 0 ||
                             static_cast<size_t>(idx) >= t.values.size())
                             return -1;
-                        return t.values[idx];
+                        return t.values[static_cast<size_t>(idx)];
                     }
                 }
                 return -1;
@@ -717,13 +717,13 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
             }
             int mcusX = (width + hMax * 8 - 1) / (hMax * 8);
             int mcusY = (height + vMax * 8 - 1) / (vMax * 8);
-            std::vector<std::vector<int16_t>> plane(comps);
-            std::vector<int> planeW(comps), planeH(comps);
+            std::vector<std::vector<int16_t>> plane(static_cast<size_t>(comps));
+            std::vector<int> planeW(static_cast<size_t>(comps)), planeH(static_cast<size_t>(comps));
             for (int c = 0; c < comps; ++c) {
-                planeW[c] = mcusX * hSamp[c] * 8;
-                planeH[c] = mcusY * vSamp[c] * 8;
-                plane[c].assign(
-                    static_cast<size_t>(planeW[c]) * planeH[c], 0);
+                planeW[static_cast<size_t>(c)] = mcusX * hSamp[static_cast<size_t>(c)] * 8;
+                planeH[static_cast<size_t>(c)] = mcusY * vSamp[static_cast<size_t>(c)] * 8;
+                plane[static_cast<size_t>(c)].assign(
+                    static_cast<size_t>(planeW[static_cast<size_t>(c)]) * static_cast<size_t>(planeH[static_cast<size_t>(c)]), 0);
             }
             static const int zz[64] = {
                 0,  1,  8, 16,  9,  2,  3, 10, 17, 24, 32, 25, 18, 11,  4,  5,
@@ -737,12 +737,12 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                 for (int u = 0; u < 8; ++u)
                     for (int x = 0; x < 8; ++x)
                         ccos[u][x] =
-                            std::cos((2.f * x + 1.f) * u * 3.14159265f /
-                                     16.f);
+                            std::cos((2.f * static_cast<float>(x) + 1.f) * static_cast<float>(u) *
+                                     3.14159265f / 16.f);
                 cosInit = true;
             }
             const float halfSqrt2 = 0.70710678f;
-            std::vector<int> pred(comps, 0);
+            std::vector<int> pred(static_cast<size_t>(comps), 0);
             int restartCountdown = restartInterval;
             bool stop = false;
             int16_t block[64];
@@ -772,13 +772,13 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                                     stop = true;
                                     break;
                                 }
-                                int diff = extend(br.read(t), t);
+                                int diff = extend(br.read(static_cast<size_t>(t)), t);
                                 if (br.bad) {
                                     stop = true;
                                     break;
                                 }
-                                pred[c] += diff;
-                                block[0] = pred[c] * q[0];
+                                pred[static_cast<size_t>(c)] += diff;
+                                block[0] = static_cast<int16_t>(pred[static_cast<size_t>(c)] * q[0]);
                                 // AC
                                 int k = 1;
                                 while (k < 64) {
@@ -802,12 +802,13 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                                         stop = true;
                                         break;
                                     }
-                                    int v = extend(br.read(s), s);
+                                    int v = extend(br.read(static_cast<size_t>(s)), s);
                                     if (br.bad) {
                                         stop = true;
                                         break;
                                     }
-                                    block[zz[k]] = v * q[k];
+                                    block[static_cast<size_t>(zz[k])] =
+                                        static_cast<int16_t>(v) * q[static_cast<size_t>(k)];
                                     ++k;
                                 }
                                 if (stop) break;
@@ -841,19 +842,20 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                                 int baseY = my * vSamp[c] * 8 + by * 8;
                                 for (int py = 0; py < 8; ++py) {
                                     int yIdx = baseY + py;
-                                    if (yIdx >= planeH[c]) break;
+                                    if (yIdx >= planeH[static_cast<size_t>(c)]) break;
                                     for (int px = 0; px < 8; ++px) {
                                         int xIdx = baseX + px;
-                                        if (xIdx >= planeW[c]) break;
-                                        float f = pixel[py * 8 + px];
+                                        if (xIdx >= planeW[static_cast<size_t>(c)]) break;
+                                        float f = pixel[static_cast<size_t>(py) * 8 + static_cast<size_t>(px)];
                                         int iv =
                                             static_cast<int>(f + 0.5f);
                                         if (iv < 0) iv = 0;
                                         if (iv > 255) iv = 255;
-                                        plane[c][static_cast<size_t>(
+                                        plane[static_cast<size_t>(c)][static_cast<size_t>(
                                                     yIdx) *
-                                                    planeW[c] +
-                                                xIdx] =
+                                                    static_cast<size_t>(
+                                                        planeW[static_cast<size_t>(c)]) +
+                                                static_cast<size_t>(xIdx)] =
                                             static_cast<int16_t>(iv);
                                     }
                                 }
@@ -865,9 +867,9 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
             // upsample (nearest) + color convert into RGBA
             out.width = width;
             out.height = height;
-            out.rgba.assign(static_cast<size_t>(width) * height * 4, 0xFF);
+            out.rgba.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0xFF);
             auto samplePlane = [&](int c, int fx, int fy) -> int {
-                int pw = planeW[c], ph = planeH[c];
+                int pw = planeW[static_cast<size_t>(c)], ph = planeH[static_cast<size_t>(c)];
                 int sx = static_cast<int>(
                     static_cast<double>(fx) * pw / width);
                 int sy = static_cast<int>(
@@ -876,7 +878,7 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                 if (sy >= ph) sy = ph - 1;
                 if (sx < 0) sx = 0;
                 if (sy < 0) sy = 0;
-                return plane[c][static_cast<size_t>(sy) * pw + sx];
+                return plane[static_cast<size_t>(c)][static_cast<size_t>(sy) * static_cast<size_t>(pw) + static_cast<size_t>(sx)];
             };
             for (int y = 0; y < height; ++y) {
                 for (int x = 0; x < width; ++x) {
@@ -899,7 +901,7 @@ bool jpegDecode(const uint8_t* data, size_t size, Image& out) {
                     if (g > 255) g = 255;
                     if (b < 0) b = 0;
                     if (b > 255) b = 255;
-                    size_t dst = (static_cast<size_t>(y) * width + x) * 4;
+                    size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4;
                     out.rgba[dst] = static_cast<uint8_t>(r);
                     out.rgba[dst + 1] = static_cast<uint8_t>(g);
                     out.rgba[dst + 2] = static_cast<uint8_t>(b);

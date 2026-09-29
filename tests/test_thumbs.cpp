@@ -34,7 +34,7 @@ AuthContext adminCtx() {
 // Build a valid 8-bit RGBA PNG of the given size with a red/green gradient.
 std::vector<uint8_t> makePng(int width, int height) {
     std::vector<uint8_t> rgba;
-    rgba.reserve(static_cast<size_t>(width) * height * 4);
+    rgba.reserve(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) {
             rgba.push_back(static_cast<uint8_t>(x * 255 / (width - 1)));
@@ -52,7 +52,7 @@ std::vector<uint8_t> makePng(int width, int height) {
     return png;
 }
 
-std::vector<uint8_t> fileBytes(const std::string& path) {
+[[maybe_unused]] std::vector<uint8_t> fileBytes(const std::string& path) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return {};
     std::vector<uint8_t> data;
@@ -94,7 +94,7 @@ std::vector<uint8_t> makeGif() {
         std::vector<uint8_t> lzw;
         for (size_t i = 0; i < bits.size(); i += 8) {
             uint8_t v = 0;
-            for (int b = 0; b < 8; ++b) v |= bits[i + b] << b;
+            for (int b = 0; b < 8; ++b) v |= static_cast<uint8_t>(bits[i + static_cast<size_t>(b)] << b);
             lzw.push_back(v);
         }
         g.push_back(static_cast<uint8_t>(lzw.size()));

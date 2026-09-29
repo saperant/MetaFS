@@ -749,7 +749,7 @@ TEST(web_thumb_and_gallery_routes) {
     img.rgba.assign(8 * 4 * 4, 0);
     for (int y = 0; y < 4; ++y)
         for (int x = 0; x < 8; ++x) {
-            size_t i = (y * 8 + x) * 4;
+            size_t i = (static_cast<size_t>(y) * 8 + static_cast<size_t>(x)) * 4;
             img.rgba[i] = 0xFF;
             img.rgba[i + 3] = 0xFF;
         }
