@@ -1,6 +1,7 @@
 #include "accessapi/LocalAccessApi.hpp"
 #include "accessapi/RpcServer.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
@@ -77,6 +78,8 @@ int main(int argc, char** argv) {
             access->setTextProvider(tp);
         if (auto sp = metafs::extract::semanticsProviderFromEnv())
             access->setSemanticsProvider(sp);
+        if (auto cp = metafs::extract::citationProviderFromEnv())
+            access->setCitationProvider(cp);
         auto thumbs = std::make_shared<metafs::ThumbService>(
             sqlite, storage, metafs::thumb::makeBuiltInThumbGenerator());
         access->setThumbService(thumbs);

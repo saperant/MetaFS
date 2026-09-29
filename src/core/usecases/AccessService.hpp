@@ -3,6 +3,7 @@
 #include "core/entities/Errors.hpp"
 #include "core/entities/Item.hpp"
 #include "core/entities/Json.hpp"
+#include "core/ports/extract/CitationProvider.hpp"
 #include "core/ports/extract/SemanticsProvider.hpp"
 #include "core/ports/extract/TextProvider.hpp"
 #include "core/entities/Query.hpp"
@@ -157,6 +158,15 @@ public:
     // access to the item; returns the updated metadata.
     Json itemAnalyze(const AuthContext& ctx, const std::string& vol,
                      const std::string& uid);
+    // Attach a citation provider (personas P3) so bibliographic
+    // identifiers (DOI, arXiv, ISBN) can be resolved. Without one,
+    // itemCite reports Errc::Invalid.
+    void setCitationProvider(std::shared_ptr<extract::CitationProvider> cp);
+    // Resolve an identifier via the citation provider and merge the
+    // record under citation.*. Requires write access; returns the
+    // updated metadata.
+    Json itemCite(const AuthContext& ctx, const std::string& vol,
+                  const std::string& uid, const std::string& identifier);
     // Usage report for a user: { "user", "quota" (-1 = unlimited),
     // "usage", "available", "items" } summed over all volumes. Any user
     // may query their own usage; admins may query anyone.
@@ -251,6 +261,7 @@ public:
 private:
     std::shared_ptr<extract::TextProvider> textProvider_;
     std::shared_ptr<extract::SemanticsProvider> semanticsProvider_;
+    std::shared_ptr<extract::CitationProvider> citationProvider_;
     Item loadItem(const std::string& vol, const std::string& uid);
     void checkRead(const AuthContext& ctx, const std::string& vol,
                    const Item& item);

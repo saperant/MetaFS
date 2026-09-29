@@ -87,6 +87,8 @@ public:
                        const Json& pipeline) override;
     Json itemAnalyze(const std::string& vol,
                      const std::string& uid) override;
+    Json itemCite(const std::string& vol, const std::string& uid,
+                  const std::string& identifier) override;
     Json itemRename(const std::string& vol, const std::string& uid,
                     const std::string& newName) override;
     Json itemMove(const std::string& vol, const std::string& uid,

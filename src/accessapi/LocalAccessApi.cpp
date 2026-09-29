@@ -1,5 +1,6 @@
 #include "accessapi/LocalAccessApi.hpp"
 
+#include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
@@ -70,6 +71,8 @@ LocalAccessApi::LocalAccessApi(Options opts) {
         access_->setTextProvider(tp);
     if (auto sp = extract::semanticsProviderFromEnv())
         access_->setSemanticsProvider(sp);
+    if (auto cp = extract::citationProviderFromEnv())
+        access_->setCitationProvider(cp);
     // Thumbnails (spec handbook 9, `thumb.*`): built-in image handler,
     // generated on every image write and lazily on first request.
     auto thumbs = std::make_shared<ThumbService>(
@@ -258,6 +261,11 @@ Json LocalAccessApi::itemHistogram(const std::string& vol,
 Json LocalAccessApi::itemAnalyze(const std::string& vol,
                                  const std::string& uid) {
     return access_->itemAnalyze(ambientContext(), vol, uid);
+}
+
+Json LocalAccessApi::itemCite(const std::string& vol, const std::string& uid,
+                              const std::string& identifier) {
+    return access_->itemCite(ambientContext(), vol, uid, identifier);
 }
 
 Json LocalAccessApi::itemAggregate(const std::string& vol, const Json& pipeline) {

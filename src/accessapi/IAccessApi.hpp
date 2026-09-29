@@ -90,6 +90,10 @@ public:
     // configured provider over the item and merge semantics.* metadata.
     virtual Json itemAnalyze(const std::string& vol,
                              const std::string& uid) = 0;
+    // Citation resolution (personas P3): resolve a DOI/arXiv/ISBN via
+    // the configured provider and merge citation.* metadata.
+    virtual Json itemCite(const std::string& vol, const std::string& uid,
+                          const std::string& identifier) = 0;
     virtual Json itemRename(const std::string& vol, const std::string& uid,
                             const std::string& newName) = 0;
     virtual Json itemMove(const std::string& vol, const std::string& uid,

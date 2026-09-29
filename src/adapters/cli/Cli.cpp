@@ -147,6 +147,7 @@ void Cli::usage() {
            "  volume indexes <name>                 list key indexes\n"
            "  search save|rm|list|run <name> [query]  saved searches\n"
            "  analyze <uid>                          run semantics analysis\n"
+           "  cite <uid> <doi|arxiv|isbn>           resolve citation metadata\n"
            "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
            "  find <term|key:term>... [-l|-j] [--all] search, terms ANDed (mfind);\n"
            "    --all searches every volume\n"
@@ -261,6 +262,8 @@ int Cli::run(int argc, char** argv) {
                                         cargs.data());
         if (cmd == "analyze") return cmdAnalyze(static_cast<int>(cargs.size()),
                                                cargs.data());
+        if (cmd == "cite") return cmdCite(static_cast<int>(cargs.size()),
+                                         cargs.data());
         if (cmd == "search") return cmdSearch(static_cast<int>(cargs.size()),
                                              cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
@@ -1160,6 +1163,17 @@ int Cli::cmdAnalyze(int argc, char** argv) {
         return 1;
     }
     Json out = api_->itemAnalyze(volume_, args[0]);
+    std::cout << out.dumpPretty();
+    return 0;
+}
+
+int Cli::cmdCite(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.size() != 2) {
+        std::cerr << "cite <uid> <doi|arxiv-id|isbn>\n";
+        return 1;
+    }
+    Json out = api_->itemCite(volume_, args[0], args[1]);
     std::cout << out.dumpPretty();
     return 0;
 }
