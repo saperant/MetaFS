@@ -115,7 +115,8 @@ PostgresDatabase::PostgresDatabase(const std::string& connectionString) {
          " salt TEXT NOT NULL,"
          " hash TEXT NOT NULL,"
          " admin INTEGER NOT NULL DEFAULT 0,"
-         " enabled INTEGER NOT NULL DEFAULT 1)");
+         " enabled INTEGER NOT NULL DEFAULT 1,"
+         " quota BIGINT NOT NULL DEFAULT -1)");
     
     exec("CREATE TABLE IF NOT EXISTS sessions ("
          " token TEXT PRIMARY KEY,"
@@ -368,7 +369,7 @@ int64_t PostgresDatabase::wordCount(const std::string& vol) {
 std::optional<User> PostgresDatabase::findByName(const std::string& username) {
     std::lock_guard<std::mutex> lock(mu_);
     std::string escaped_username = escape_sql(username);
-    std::string sql = "SELECT id, username, salt, hash, admin, enabled "
+    std::string sql = "SELECT id, username, salt, hash, admin, enabled, quota "
                       "FROM users WHERE username = '" + escaped_username + "'";
     PgResult res(conn_, sql.c_str());
     check(conn_, res.get(), "findByName");
@@ -382,12 +383,13 @@ std::optional<User> PostgresDatabase::findByName(const std::string& username) {
     u.hashHex = get_text(res.get(), 0, 3);
     u.admin = get_bool(res.get(), 0, 4);
     u.enabled = get_bool(res.get(), 0, 5);
+    u.quota = get_int64(res.get(), 0, 6);
     return u;
 }
 
 std::optional<User> PostgresDatabase::findById(int64_t id) {
     std::lock_guard<std::mutex> lock(mu_);
-    std::string sql = "SELECT id, username, salt, hash, admin, enabled "
+    std::string sql = "SELECT id, username, salt, hash, admin, enabled, quota "
                       "FROM users WHERE id = " + std::to_string(id);
     PgResult res(conn_, sql.c_str());
     check(conn_, res.get(), "findById");
@@ -401,7 +403,15 @@ std::optional<User> PostgresDatabase::findById(int64_t id) {
     u.hashHex = get_text(res.get(), 0, 3);
     u.admin = get_bool(res.get(), 0, 4);
     u.enabled = get_bool(res.get(), 0, 5);
+    u.quota = get_int64(res.get(), 0, 6);
     return u;
+}
+
+void PostgresDatabase::setQuota(int64_t userId, int64_t quota) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string sql = "UPDATE users SET quota = " + std::to_string(quota) +
+                      " WHERE id = " + std::to_string(userId);
+    exec(sql.c_str());
 }
 
 void PostgresDatabase::createUser(const User& user) {
@@ -424,7 +434,8 @@ void PostgresDatabase::createUser(const User& user) {
 std::vector<User> PostgresDatabase::allUsers() {
     std::lock_guard<std::mutex> lock(mu_);
     std::vector<User> out;
-    PgResult res(conn_, "SELECT id, username, salt, hash, admin, enabled FROM users");
+    PgResult res(conn_,
+                 "SELECT id, username, salt, hash, admin, enabled, quota FROM users");
     check(conn_, res.get(), "allUsers");
     
     for (int i = 0; i < PQntuples(res.get()); i++) {
@@ -435,6 +446,7 @@ std::vector<User> PostgresDatabase::allUsers() {
         u.hashHex = get_text(res.get(), i, 3);
         u.admin = get_bool(res.get(), i, 4);
         u.enabled = get_bool(res.get(), i, 5);
+        u.quota = get_int64(res.get(), i, 6);
         out.push_back(std::move(u));
     }
     return out;

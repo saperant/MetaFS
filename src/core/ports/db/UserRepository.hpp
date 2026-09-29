@@ -14,6 +14,8 @@ struct User {
     std::string hashHex;
     bool admin = false;
     bool enabled = true;
+    // Per-user storage quota in bytes; negative = unlimited.
+    int64_t quota = -1;
 };
 
 struct Session {
@@ -31,6 +33,7 @@ public:
     virtual std::optional<User> findByName(const std::string& username) = 0;
     virtual std::optional<User> findById(int64_t id) = 0;
     virtual void createUser(const User& user) = 0;
+    virtual void setQuota(int64_t userId, int64_t quota) = 0;
     virtual std::vector<User> allUsers() = 0;
     virtual int64_t countUsers() = 0;
 

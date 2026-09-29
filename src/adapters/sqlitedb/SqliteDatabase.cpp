@@ -84,6 +84,19 @@ SqliteDatabase::SqliteDatabase(const std::string& path) {
          " hash TEXT NOT NULL,"
          " admin INTEGER NOT NULL DEFAULT 0,"
          " enabled INTEGER NOT NULL DEFAULT 1)");
+    // quota column (per-user space accounting): additive migration, safe to
+    // re-run on existing databases.
+    {
+        bool hasQuota = false;
+        {
+            Stmt st(db_, "SELECT 1 FROM pragma_table_info('users') "
+                         "WHERE name='quota'");
+            hasQuota = st.step() == SQLITE_ROW;
+        }
+        if (!hasQuota)
+            exec("ALTER TABLE users ADD COLUMN "
+                 "quota INTEGER NOT NULL DEFAULT -1");
+    }
     exec("CREATE TABLE IF NOT EXISTS sessions ("
          " token TEXT PRIMARY KEY,"
          " user_id INTEGER NOT NULL,"
@@ -305,7 +318,7 @@ int64_t SqliteDatabase::wordCount(const std::string& vol) {
 
 std::optional<User> SqliteDatabase::findByName(const std::string& username) {
     std::lock_guard<std::mutex> lock(mu_);
-    Stmt st(db_, "SELECT id, username, salt, hash, admin, enabled "
+    Stmt st(db_, "SELECT id, username, salt, hash, admin, enabled, quota "
                  "FROM users WHERE username=?1");
     st.bind(1, username);
     if (st.step() != SQLITE_ROW) return std::nullopt;
@@ -316,12 +329,13 @@ std::optional<User> SqliteDatabase::findByName(const std::string& username) {
     u.hashHex = st.text(3);
     u.admin = st.int64(4) != 0;
     u.enabled = st.int64(5) != 0;
+    u.quota = st.int64(6);
     return u;
 }
 
 std::optional<User> SqliteDatabase::findById(int64_t id) {
     std::lock_guard<std::mutex> lock(mu_);
-    Stmt st(db_, "SELECT id, username, salt, hash, admin, enabled "
+    Stmt st(db_, "SELECT id, username, salt, hash, admin, enabled, quota "
                  "FROM users WHERE id=?1");
     st.bind(1, id);
     if (st.step() != SQLITE_ROW) return std::nullopt;
@@ -332,6 +346,7 @@ std::optional<User> SqliteDatabase::findById(int64_t id) {
     u.hashHex = st.text(3);
     u.admin = st.int64(4) != 0;
     u.enabled = st.int64(5) != 0;
+    u.quota = st.int64(6);
     return u;
 }
 
@@ -347,10 +362,18 @@ void SqliteDatabase::createUser(const User& user) {
     st.step();
 }
 
+void SqliteDatabase::setQuota(int64_t userId, int64_t quota) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Stmt st(db_, "UPDATE users SET quota=?2 WHERE id=?1");
+    st.bind(1, userId);
+    st.bind(2, quota);
+    st.step();
+}
+
 std::vector<User> SqliteDatabase::allUsers() {
     std::lock_guard<std::mutex> lock(mu_);
     std::vector<User> out;
-    Stmt st(db_, "SELECT id, username, salt, hash, admin, enabled "
+    Stmt st(db_, "SELECT id, username, salt, hash, admin, enabled, quota "
                  "FROM users ORDER BY id");
     while (st.step() == SQLITE_ROW) {
         User u;
@@ -360,6 +383,7 @@ std::vector<User> SqliteDatabase::allUsers() {
         u.hashHex = st.text(3);
         u.admin = st.int64(4) != 0;
         u.enabled = st.int64(5) != 0;
+        u.quota = st.int64(6);
         out.push_back(u);
     }
     return out;

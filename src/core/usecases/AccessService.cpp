@@ -284,8 +284,10 @@ bool AccessService::matchesMode(const AuthContext& ctx, const Item& item,
     // (security plan §8); world bits (07) for everyone else.
     int64_t mode = item.mode();
     bool isOwner = !item.owner().empty() && item.owner() == ctx.username;
-    int64_t mask = isOwner ? 0700 : 07;
-    return (mode & mask & wantBits) != 0;
+    // wantBits are given in the world field (04 read, 02 write); the owner
+    // check uses the corresponding owner bits (0400 / 0200).
+    int64_t want = isOwner ? (wantBits << 6) : wantBits;
+    return (mode & want) != 0;
 }
 void AccessService::checkRead(const AuthContext& ctx, const Item& item) {
     if (ctx.isAdmin) return;
@@ -390,6 +392,11 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     int64_t version = 1;
     int64_t mtime = nowSec();
     bool replaceInPlace = existing && !existing->deleted();
+    // Quota: a refresh-in-place of the user's own item reuses the uid and
+    // adds no usage; superseded revisions and fresh writes add their size.
+    checkQuota(ctx.username,
+               replaceInPlace && existing->owner() == ctx.username ? 0
+                                                                    : size);
     if (replaceInPlace) {
         // dedup: same content already stored as a live item -> the write
         // refreshes that item in place (version and chain are preserved)
@@ -944,6 +951,79 @@ Json AccessService::itemVersions(const AuthContext& ctx, const std::string& vol,
     for (const auto& r : revs) out.push(r);
     return out;
 }
+// ---- per-user quota / space accounting (personas P2) ---------------------
+
+void AccessService::setUserRepository(
+    std::shared_ptr<db::UserRepository> users) {
+    users_ = std::move(users);
+}
+
+// Sum live content bytes owned by a user across all volumes. Content-addressed
+// storage dedups by hash, so identical re-writes refresh in place and do not
+// grow usage; distinct versions count once each until purged.
+int64_t AccessService::userUsage(const std::string& username,
+                                 int64_t* itemCount) {
+    int64_t total = 0;
+    int64_t count = 0;
+    for (const auto& vol : items_->volumes()) {
+        for (const auto& item : items_->allItems(vol, false)) {
+            if (item.owner() != username || item.isFolder()) continue;
+            total += item.size();
+            ++count;
+        }
+    }
+    if (itemCount) *itemCount = count;
+    return total;
+}
+
+void AccessService::checkQuota(const std::string& username,
+                               int64_t addBytes) {
+    if (!users_ || addBytes <= 0) return;
+    auto user = users_->findByName(username);
+    if (!user || user->quota < 0) return;
+    int64_t used = userUsage(username, nullptr);
+    if (used + addBytes > user->quota)
+        throw Error(Errc::TooLarge,
+                    "quota exceeded for " + username + ": " +
+                        std::to_string(used) + " + " +
+                        std::to_string(addBytes) + " > " +
+                        std::to_string(user->quota) + " bytes");
+}
+
+Json AccessService::userQuota(const AuthContext& ctx,
+                              const std::string& username) {
+    if (!users_)
+        throw Error(Errc::Invalid, "user storage not attached");
+    std::string who = username.empty() ? ctx.username : username;
+    if (who != ctx.username && !ctx.isAdmin)
+        throw Error(Errc::Permission,
+                    "only admins can query other users' quota");
+    auto user = users_->findByName(who);
+    int64_t quota = user ? user->quota : -1;  // unknown users: unlimited
+    int64_t count = 0;
+    int64_t used = userUsage(who, &count);
+    Json out = Json::makeObject();
+    out.set("user", who);
+    out.set("quota", static_cast<double>(quota));
+    out.set("usage", static_cast<double>(used));
+    out.set("available",
+            static_cast<double>(quota < 0 ? -1 : quota - used));
+    out.set("items", static_cast<double>(count));
+    return out;
+}
+
+Json AccessService::userQuotaSet(const AuthContext& ctx,
+                                 const std::string& username, int64_t quota) {
+    if (!ctx.isAdmin)
+        throw Error(Errc::Permission, "only admins can set quotas");
+    if (!users_)
+        throw Error(Errc::Invalid, "user storage not attached");
+    auto user = users_->findByName(username);
+    if (!user) throw Error(Errc::NotFound, "no such user: " + username);
+    users_->setQuota(user->id, quota);
+    return userQuota(ctx, username);
+}
+
 // ---- maintenance --------------------------------------------------------
 Json AccessService::fsck(const AuthContext& ctx, const std::string& vol,
                          const std::vector<std::string>& passesIn) {

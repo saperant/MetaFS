@@ -117,8 +117,12 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
         return Json(auth_->logout(args.get("token").asString()));
     if (method == "auth.verify")
         return auth_->verify(args.get("token").asString());
-
     AuthContext ctx = requireAuth(args);
+    if (method == "user.quota")
+        return access_->userQuota(ctx, args.get("username").asString());
+    if (method == "user.quotaSet")
+        return access_->userQuotaSet(ctx, args.get("username").asString(),
+                                     args.get("quota").asInt(-1));
 
     if (method == "volumes.list") return access_->volumesList();
     if (method == "volume.create")

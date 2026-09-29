@@ -53,6 +53,7 @@ public:
     std::optional<User> findByName(const std::string& username) override;
     std::optional<User> findById(int64_t id) override;
     void createUser(const User& user) override;
+    void setQuota(int64_t userId, int64_t quota) override;
     std::vector<User> allUsers() override;
     int64_t countUsers() override;
     void saveSession(const Session& session) override;
