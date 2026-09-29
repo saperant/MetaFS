@@ -541,9 +541,16 @@ four personas at once.
     operator queries or unindexed keys, so `hist` and `find` now scale at
     hoarder scale. Also available as `volume.indexAdd`/`indexDrop`/
     `indexList` RPC and on the whole Access API surface.
-14. **Saved searches / smart folders** [gap] — persistent queries the
+14. **Saved searches / smart folders** [now] — persistent queries the
     student and family user can pin as "views"; pairs naturally with the
-    no-topology design.
+    no-topology design: `mfs search save <name> <query-json>` stores a
+    named query per (volume, user) (`rm`, `list`, `run` manage and
+    execute them; RPC `search.save`/`search.delete`/`search.list`/
+    `search.run` and the whole Access API surface). Re-running a saved
+    search executes it under the *caller's* permissions and transparently
+    uses per-key indexes (P2 13) for single-key equality queries, so a
+    pinned view stays fast at hoarder scale. Volume drop cascades saved
+    searches; a name taken by another user is not silently replaced.
 15. **Faces/objects/sentiment cloud services** [spec, cloud.md] — defer
     until 1 and 5 land, then offer as optional adapters.
 

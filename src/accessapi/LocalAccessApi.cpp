@@ -138,6 +138,22 @@ Json LocalAccessApi::volumeIndexDrop(const std::string& vol, const std::string& 
 Json LocalAccessApi::volumeIndexList(const std::string& vol) {
     return access_->volumeIndexList(ambientContext(), vol);
 }
+Json LocalAccessApi::searchSave(const std::string& vol, const std::string& name,
+                    const Json& query, const std::string& sortKey,
+                    bool descending) {
+    return access_->searchSave(ambientContext(), vol, name, query, sortKey,
+                               descending);
+}
+bool LocalAccessApi::searchDelete(const std::string& vol, const std::string& name) {
+    return access_->searchDelete(ambientContext(), vol, name);
+}
+Json LocalAccessApi::searchList(const std::string& vol) {
+    return access_->searchList(ambientContext(), vol);
+}
+Json LocalAccessApi::searchRun(const std::string& vol, const std::string& name,
+                  int64_t skip, int64_t limit) {
+    return access_->searchRun(ambientContext(), vol, name, skip, limit);
+}
 
 // ---- items ----
 

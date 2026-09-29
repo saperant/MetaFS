@@ -40,6 +40,14 @@ public:
     Json volumeIndexDrop(const std::string& vol,
                          const std::string& key) override;
     Json volumeIndexList(const std::string& vol) override;
+    Json searchSave(const std::string& vol, const std::string& name,
+                    const Json& query, const std::string& sortKey,
+                    bool descending) override;
+    bool searchDelete(const std::string& vol,
+                      const std::string& name) override;
+    Json searchList(const std::string& vol) override;
+    Json searchRun(const std::string& vol, const std::string& name,
+                  int64_t skip, int64_t limit) override;
 
     // ---- items ----
     Json itemPut(const std::string& vol, const std::string& name,

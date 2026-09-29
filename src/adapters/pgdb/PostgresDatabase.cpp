@@ -123,6 +123,14 @@ PostgresDatabase::PostgresDatabase(const std::string& connectionString) {
          " user_id BIGINT NOT NULL,"
          " read_write INTEGER NOT NULL DEFAULT 0,"
          " PRIMARY KEY (vol, user_id))");
+        exec("CREATE TABLE IF NOT EXISTS saved_searches ("
+             " vol TEXT NOT NULL,"
+             " user_id BIGINT NOT NULL,"
+             " name TEXT NOT NULL,"
+             " query TEXT NOT NULL,"
+             " sort TEXT NOT NULL DEFAULT '',"
+             " descending BIGINT NOT NULL DEFAULT 0,"
+             " PRIMARY KEY (vol, name))");
     exec("CREATE TABLE IF NOT EXISTS sessions ("
          " token TEXT PRIMARY KEY,"
          " user_id BIGINT NOT NULL,"
@@ -180,6 +188,78 @@ void PostgresDatabase::createVolume(const std::string& vol,
     exec(sql.c_str());
 }
 
+
+// ---- saved searches (personas P2 14) -------------------------------------
+
+bool PostgresDatabase::saveSearch(const std::string& vol, int64_t userId,
+                                  const std::string& name,
+                                  const std::string& query,
+                                  const std::string& sortKey,
+                                  bool descending) {
+    std::lock_guard<std::mutex> lock(mu_);
+    {
+        std::string sql = "SELECT user_id FROM saved_searches "
+                          "WHERE vol = '" + escape_sql(vol) +
+                          "' AND name = '" + escape_sql(name) + "'";
+        PgResult res(conn_, sql.c_str());
+        check(conn_, res.get(), "saveSearch");
+        if (PQntuples(res.get()) > 0 &&
+            get_int64(res.get(), 0, 0) != userId)
+            return false;
+    }
+    std::string sql =
+        "INSERT INTO saved_searches "
+        "(vol, user_id, name, query, sort, descending) VALUES ('" +
+        escape_sql(vol) + "', " + std::to_string(userId) + ", '" +
+        escape_sql(name) + "', '" + escape_sql(query) + "', '" +
+        escape_sql(sortKey) + "', " +
+        (descending ? "1" : "0") +
+        ") ON CONFLICT (vol, name) DO UPDATE SET "
+        "user_id = EXCLUDED.user_id, query = EXCLUDED.query, "
+        "sort = EXCLUDED.sort, descending = EXCLUDED.descending";
+    exec(sql.c_str());
+    return true;
+}
+
+bool PostgresDatabase::deleteSearch(const std::string& vol, int64_t userId,
+                                    const std::string& name) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string sql = "DELETE FROM saved_searches WHERE vol = '" +
+                      escape_sql(vol) + "' AND name = '" +
+                      escape_sql(name) + "' AND user_id = " +
+                      std::to_string(userId);
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "deleteSearch");
+    return PQcmdTuples(res.get())[0] != '0';
+}
+
+std::map<std::string, std::string> PostgresDatabase::volumeSearches(
+    const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::map<std::string, std::string> out;
+    std::string sql = "SELECT name, query FROM saved_searches "
+                      "WHERE vol = '" + escape_sql(vol) + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "volumeSearches");
+    for (int i = 0; i < PQntuples(res.get()); ++i)
+        out[get_text(res.get(), i, 0)] = get_text(res.get(), i, 1);
+    return out;
+}
+
+std::string PostgresDatabase::getSearch(const std::string& vol,
+                                        int64_t userId,
+                                        const std::string& name) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string sql = "SELECT query FROM saved_searches WHERE vol = '" +
+                      escape_sql(vol) + "' AND name = '" +
+                      escape_sql(name) + "' AND user_id = " +
+                      std::to_string(userId);
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "getSearch");
+    if (PQntuples(res.get()) == 0) return "";
+    return get_text(res.get(), 0, 0);
+}
+
 bool PostgresDatabase::dropVolume(const std::string& vol) {
     std::lock_guard<std::mutex> lock(mu_);
     std::string escaped_vol = escape_sql(vol);
@@ -187,6 +267,7 @@ bool PostgresDatabase::dropVolume(const std::string& vol) {
     exec(("DELETE FROM items WHERE vol = '" + escaped_vol + "'").c_str());
     exec(("DELETE FROM fts WHERE vol = '" + escaped_vol + "'").c_str());
     exec(("DELETE FROM volume_grants WHERE vol = '" + escaped_vol + "'").c_str());
+    exec(("DELETE FROM saved_searches WHERE vol = '" + escaped_vol + "'").c_str());
     {
         std::string sql = "SELECT indexname FROM pg_indexes WHERE "
                           "indexname LIKE 'idx_" + escaped_vol + "_%'";

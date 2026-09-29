@@ -102,6 +102,14 @@ SqliteDatabase::SqliteDatabase(const std::string& path) {
          " user_id INTEGER NOT NULL,"
          " read_write INTEGER NOT NULL DEFAULT 0,"
          " PRIMARY KEY (vol, user_id))");
+    exec("CREATE TABLE IF NOT EXISTS saved_searches ("
+         " vol TEXT NOT NULL,"
+         " user_id INTEGER NOT NULL,"
+         " name TEXT NOT NULL,"
+         " query TEXT NOT NULL,"
+         " sort TEXT NOT NULL DEFAULT '',"
+         " descending INTEGER NOT NULL DEFAULT 0,"
+         " PRIMARY KEY (vol, name))");
     exec("CREATE TABLE IF NOT EXISTS sessions ("
          " token TEXT PRIMARY KEY,"
          " user_id INTEGER NOT NULL,"
@@ -153,6 +161,73 @@ void SqliteDatabase::createVolume(const std::string& vol,
     st.step();
 }
 
+
+// ---- saved searches (personas P2 14) -------------------------------------
+
+bool SqliteDatabase::saveSearch(const std::string& vol, int64_t userId,
+                                const std::string& name,
+                                const std::string& query,
+                                const std::string& sortKey,
+                                bool descending) {
+    std::lock_guard<std::mutex> lock(mu_);
+    {
+        Stmt st(db_, "SELECT user_id FROM saved_searches "
+                     "WHERE vol=?1 AND name=?2");
+        st.bind(1, vol);
+        st.bind(2, name);
+        if (st.step() == SQLITE_ROW && st.int64(0) != userId)
+            return false;
+    }
+    Stmt st(db_, "INSERT INTO saved_searches "
+                 "(vol, user_id, name, query, sort, descending) "
+                 "VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
+                 "ON CONFLICT(vol, name) DO UPDATE SET "
+                 "user_id=excluded.user_id, query=excluded.query, "
+                 "sort=excluded.sort, descending=excluded.descending");
+    st.bind(1, vol);
+    st.bind(2, userId);
+    st.bind(3, name);
+    st.bind(4, query);
+    st.bind(5, sortKey);
+    st.bind(6, static_cast<int64_t>(descending ? 1 : 0));
+    st.step();
+    return true;
+}
+
+bool SqliteDatabase::deleteSearch(const std::string& vol, int64_t userId,
+                                  const std::string& name) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Stmt st(db_, "DELETE FROM saved_searches "
+                 "WHERE vol=?1 AND name=?2 AND user_id=?3");
+    st.bind(1, vol);
+    st.bind(2, name);
+    st.bind(3, userId);
+    st.step();
+    return sqlite3_changes(db_) > 0;
+}
+
+std::map<std::string, std::string> SqliteDatabase::volumeSearches(
+    const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::map<std::string, std::string> out;
+    Stmt st(db_, "SELECT name, query FROM saved_searches WHERE vol=?1");
+    st.bind(1, vol);
+    while (st.step() == SQLITE_ROW) out[st.text(0)] = st.text(1);
+    return out;
+}
+
+std::string SqliteDatabase::getSearch(const std::string& vol, int64_t userId,
+                                      const std::string& name) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Stmt st(db_, "SELECT query FROM saved_searches "
+                 "WHERE vol=?1 AND name=?2 AND user_id=?3");
+    st.bind(1, vol);
+    st.bind(2, name);
+    st.bind(3, userId);
+    if (st.step() != SQLITE_ROW) return "";
+    return st.text(0);
+}
+
 bool SqliteDatabase::dropVolume(const std::string& vol) {
     std::lock_guard<std::mutex> lock(mu_);
     {
@@ -167,6 +242,11 @@ bool SqliteDatabase::dropVolume(const std::string& vol) {
     }
     {
         Stmt st(db_, "DELETE FROM volume_grants WHERE vol=?1");
+        st.bind(1, vol);
+        st.step();
+    }
+    {
+        Stmt st(db_, "DELETE FROM saved_searches WHERE vol=?1");
         st.bind(1, vol);
         st.step();
     }

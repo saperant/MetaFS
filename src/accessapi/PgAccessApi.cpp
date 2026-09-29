@@ -130,6 +130,22 @@ Json PgAccessApi::volumeIndexDrop(const std::string& vol, const std::string& key
 Json PgAccessApi::volumeIndexList(const std::string& vol) {
     return access_->volumeIndexList(ambientContext(), vol);
 }
+Json PgAccessApi::searchSave(const std::string& vol, const std::string& name,
+                    const Json& query, const std::string& sortKey,
+                    bool descending) {
+    return access_->searchSave(ambientContext(), vol, name, query, sortKey,
+                               descending);
+}
+bool PgAccessApi::searchDelete(const std::string& vol, const std::string& name) {
+    return access_->searchDelete(ambientContext(), vol, name);
+}
+Json PgAccessApi::searchList(const std::string& vol) {
+    return access_->searchList(ambientContext(), vol);
+}
+Json PgAccessApi::searchRun(const std::string& vol, const std::string& name,
+                  int64_t skip, int64_t limit) {
+    return access_->searchRun(ambientContext(), vol, name, skip, limit);
+}
 
 // ---- items ----
 
