@@ -272,7 +272,11 @@ Their current "backup" is one external disk that lives in the same room as
 the laptop.
 
 **How they store data in MetaFS** — honestly, not via `mfs`. Their window
-into MetaFS is FUSE [now] plus, eventually, a simple web UI [gap]:
+into MetaFS is FUSE [now] plus ~~eventually, a simple web UI [gap]~~
+**fixed**: a single-page web UI is served at `GET /ui` [now] (login → browse
+folders, search, gallery, upload, mkdir, trash — all over the existing
+JWT-authenticated JSON API; thumbnails and previews authenticate via
+`?token=`):
 
 ```sh
 # once, set up by whoever helps them:

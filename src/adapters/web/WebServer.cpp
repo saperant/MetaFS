@@ -113,6 +113,286 @@ bool WebServer::checkAuth(const std::string& authHeaderIn) {
     return claims.get("sub").isString();
 }
 
+int WebServer::routeUi(std::string& out, std::string& contentType) {
+    out = R"HTML(<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MetaFS</title>
+<style>
+:root { --bg:#101418; --panel:#1a2129; --line:#2a3441; --fg:#dde4ec;
+         --dim:#8494a7; --accent:#4da3ff; --danger:#ff6b6b; }
+* { box-sizing:border-box; }
+body { margin:0; font:14px/1.45 system-ui,sans-serif; background:var(--bg);
+       color:var(--fg); }
+header { display:flex; gap:12px; align-items:center; padding:10px 16px;
+         background:var(--panel); border-bottom:1px solid var(--line);
+         flex-wrap:wrap; }
+header h1 { font-size:16px; margin:0 8px 0 0; color:var(--accent); }
+header input, header button, header select {
+    background:var(--bg); color:var(--fg); border:1px solid var(--line);
+    border-radius:6px; padding:6px 10px; font:inherit; }
+header button { cursor:pointer; }
+header button:hover { border-color:var(--accent); }
+#login { max-width:340px; margin:80px auto; background:var(--panel);
+         padding:24px; border-radius:10px; border:1px solid var(--line);
+         display:flex; flex-direction:column; gap:10px; }
+#login h2 { margin:0 0 6px; color:var(--accent); }
+#login input { background:var(--bg); color:var(--fg);
+               border:1px solid var(--line); border-radius:6px;
+               padding:8px 10px; }
+#login button { background:var(--accent); color:#0b1118; border:0;
+                border-radius:6px; padding:9px; font-weight:600;
+                cursor:pointer; }
+#msg { color:var(--danger); min-height:18px; margin:0 4px; }
+#crumbs { padding:8px 16px; color:var(--dim); }
+#crumbs a { color:var(--accent); cursor:pointer; text-decoration:none; }
+#grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
+        gap:12px; padding:12px 16px; }
+.card { background:var(--panel); border:1px solid var(--line);
+        border-radius:8px; overflow:hidden; cursor:pointer;
+        display:flex; flex-direction:column; }
+.card:hover { border-color:var(--accent); }
+.card .thumb { height:110px; display:flex; align-items:center;
+               justify-content:center; background:#0b0f13; }
+.card .thumb img { max-width:100%; max-height:110px; }
+.card .icon { font-size:40px; }
+.card .name { padding:8px 10px; white-space:nowrap; overflow:hidden;
+             text-overflow:ellipsis; }
+.card .meta { padding:0 10px 8px; color:var(--dim); font-size:12px; }
+.card .del { color:var(--danger); cursor:pointer; padding:4px 10px; }
+#preview { position:fixed; inset:0; background:rgba(0,0,0,.8);
+           display:flex; align-items:center; justify-content:center;
+           flex-direction:column; gap:10px; cursor:pointer; }
+#preview img { max-width:92vw; max-height:82vh; }
+#preview .info { color:var(--dim); }
+</style>
+</head>
+<body>
+<div id="login">
+  <h2>MetaFS</h2>
+  <input id="user" placeholder="username" autocomplete="username">
+  <input id="pass" type="password" placeholder="password">
+  <button onclick="login()">Sign in</button>
+  <div id="msg"></div>
+</div>
+<header id="bar" style="display:none">
+  <h1>MetaFS</h1>
+  <select id="vol" onchange="enterRoot()"></select>
+  <input id="search" placeholder="search name or text" size="24"
+         onkeydown="if(event.key==='Enter')doSearch()">
+  <button onclick="doSearch()">Search</button>
+  <button onclick="browseGallery()">Gallery</button>
+  <button onclick="pickUpload()">Upload</button>
+  <button onclick="makeFolder()">New folder</button>
+  <input id="file" type="file" style="display:none" multiple
+         onchange="doUpload(this.files)">
+  <span id="msg2" style="color:var(--danger)"></span>
+</header>
+<div id="crumbs"></div>
+<div id="grid"></div>
+<div id="preview" style="display:none" onclick="this.style.display='none'">
+  <img id="pimg"><div class="info" id="pinfo"></div>
+</div>
+<script>
+let token = '';
+let volume = '';
+let folder = '0';
+let crumbs = [];
+
+async function login() {
+  msg('');
+  const r = await fetch('/auth/login', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username:user.value, password:pass.value})});
+  const j = await r.json();
+  if (!r.ok) { msg(j.error || 'login failed'); return; }
+  token = j.token;
+  localStorage.setItem('metafs.jwt', token);
+  document.getElementById('login').style.display = 'none';
+  document.getElementById('bar').style.display = 'flex';
+  await loadVolumes();
+  enterRoot();
+}
+function msg2(s) { document.getElementById('msg2').textContent = s; }
+function msg(s) { document.getElementById('msg').textContent = s; }
+function hdrs() { return {'Authorization':'Bearer ' + token}; }
+
+async function loadVolumes() {
+  const r = await fetch('/', {headers:hdrs()});
+  const j = await r.json();
+  const sel = document.getElementById('vol');
+  sel.innerHTML = '';
+  for (const v of j.volumes || []) {
+    const o = document.createElement('option');
+    o.value = v.name; o.textContent = v.name;
+    sel.appendChild(o);
+  }
+  if (sel.options.length) volume = sel.options[0].value;
+}
+function enterRoot() {
+  volume = document.getElementById('vol').value;
+  folder = '0';
+  crumbs = [];
+  showFolder('0', volume);
+}
+async function showFolder(uid, name) {
+  folder = uid;
+  renderCrumbs();
+  const q = encodeURIComponent(JSON.stringify(
+      {find:{parent:uid, type:'node'}, sort:{mtime:-1}}));
+  const r = await fetch('/' + volume + '/items?q=' + q, {headers:hdrs()});
+  const j = await r.json();
+  render(j.results || []);
+}
+async function showFolders() {
+  const q = encodeURIComponent(JSON.stringify(
+      {find:{parent:folder, type:'folder'}}));
+  const r = await fetch('/' + volume + '/items?q=' + q, {headers:hdrs()});
+  const j = await r.json();
+  for (const f of j.results || []) {
+    crumbs.push({uid:f.uid, name:f.name});
+  }
+  if (crumbs.length) folder = crumbs[crumbs.length-1].uid;
+  renderCrumbs();
+}
+function renderCrumbs() {
+  let h = '<a onclick="enterRoot()">home</a>';
+  for (const c of crumbs)
+    h += ' / <a onclick="crumbTo(\'' + c.uid + '\',\'' +
+         c.name + '\')">' + esc(c.name) + '</a>';
+  document.getElementById('crumbs').innerHTML = h;
+}
+function crumbTo(uid) {
+  while (crumbs.length && crumbs[crumbs.length-1].uid !== uid)
+    crumbs.pop();
+  if (!crumbs.length) { enterRoot(); return; }
+  folder = crumbs[crumbs.length-1].uid;
+  renderCrumbs();
+  listFolder();
+}
+async function listFolder() {
+  const q = encodeURIComponent(JSON.stringify(
+      {find:{parent:folder}, sort:{mtime:-1}}));
+  const r = await fetch('/' + volume + '/items?q=' + q, {headers:hdrs()});
+  const j = await r.json();
+  render(j.results || []);
+}
+async function doSearch() {
+  const term = document.getElementById('search').value.trim();
+  if (!term) { listFolder(); return; }
+  crumbs = [];
+  renderCrumbs();
+  const q = encodeURIComponent(JSON.stringify(
+      {find:{name:term}, sort:{mtime:-1}}));
+  const r = await fetch('/' + volume + '/items?q=' + q, {headers:hdrs()});
+  const j = await r.json();
+  render(j.results || []);
+}
+async function browseGallery() {
+  crumbs = [];
+  renderCrumbs();
+  const r = await fetch('/' + volume + '/gallery?limit=200', {headers:hdrs()});
+  const j = await r.json();
+  render(j.results || []);
+}
+function pickUpload() { document.getElementById('file').click(); }
+async function doUpload(files) {
+  for (const f of files) {
+    const buf = await f.arrayBuffer();
+    const r = await fetch(
+        '/' + volume + '/files/' + encodeURIComponent(f.name) +
+        '?parent=' + folder,
+        {method:'PUT', headers:hdrs(), body:buf});
+    if (!r.ok) { msg2('upload failed: ' + f.name); return; }
+  }
+  msg2('');
+  listFolder();
+}
+async function makeFolder() {
+  const name = prompt('folder name');
+  if (!name) return;
+  await fetch('/' + volume + '/mkdir/' + encodeURIComponent(name) +
+              '?parent=' + folder, {method:'POST', headers:hdrs()});
+  listFolder();
+}
+async function del(uid, ev) {
+  ev.stopPropagation();
+  if (!confirm('move to trash?')) return;
+  await fetch('/' + volume + '/files/' + uid, {method:'DELETE', headers:hdrs()});
+  listFolder();
+}
+function render(items) {
+  const g = document.getElementById('grid');
+  g.innerHTML = '';
+  for (const it of items) {
+    const c = document.createElement('div');
+    c.className = 'card';
+    const isFolder = it.type === 'folder';
+    const t = document.createElement('div');
+    t.className = 'thumb';
+    if (!isFolder && it.thumb && it.thumb.hash) {
+      const img = document.createElement('img');
+      img.src = '/' + volume + '/thumb/' + it.uid + '?token=' + token;
+      t.appendChild(img);
+    } else {
+      t.innerHTML = '<div class="icon">' + (isFolder ? '&#128193;' : '&#128196;') +
+                    '</div>';
+    }
+    const n = document.createElement('div');
+    n.className = 'name';
+    n.textContent = it.name;
+    const m = document.createElement('div');
+    m.className = 'meta';
+    const kb = it.size ? Math.max(1, Math.round(it.size / 1024)) + ' KB' : '';
+    m.textContent = kb + (isFolder ? '' : ' v' + (it.version || 1));
+    const d = document.createElement('div');
+    d.className = 'del';
+    d.textContent = 'trash';
+    d.onclick = e => del(it.uid, e);
+    c.append(t, n, m, d);
+    c.onclick = () => openItem(it);
+    g.appendChild(c);
+  }
+}
+function openItem(it) {
+  if (it.type === 'folder') {
+    crumbs.push({uid:it.uid, name:it.name});
+    listFolder();
+    return;
+  }
+  const mime = it.mime || '';
+  if (mime.startsWith('image/')) {
+    document.getElementById('pimg').src =
+        '/' + volume + '/files/' + it.uid + '?token=' + token;
+    document.getElementById('pinfo').textContent =
+        it.name + ' ' + (it.size ? Math.round(it.size/1024) + 'KB' : '');
+    document.getElementById('preview').style.display = 'flex';
+    return;
+  }
+  window.open('/' + volume + '/files/' + it.uid + '?token=' + token);
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g,
+      c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+(function () {
+  const saved = localStorage.getItem('metafs.jwt');
+  if (saved) {
+    token = saved;
+    document.getElementById('login').style.display = 'none';
+    document.getElementById('bar').style.display = 'flex';
+    loadVolumes().then(enterRoot);
+  }
+})();
+</script>
+</body>
+</html>)HTML";
+    contentType = "text/html; charset=utf-8";
+    return 200;
+}
+
 int WebServer::routeVolumes(std::string& out) {
     Json vols = api_->volumesList();
     Json body = Json::makeObject();
@@ -627,6 +907,9 @@ int WebServer::handle(const std::string& method, const std::string& path,
             out = body.dump();
             return 200;
         }
+        if (method == "GET" && cleanPath == "/ui") {
+            return routeUi(out, contentType);
+        }
         if (method == "GET" && cleanPath == "/") {
             return routeVolumes(out);
         }
@@ -806,7 +1089,8 @@ void WebServer::serve() {
             if (!tok.empty())
                 authHeaderWithQuery = "Bearer " + tok;
         }
-        bool authRequired = path.rfind("/auth/", 0) != 0;
+        bool authRequired = path.rfind("/auth/", 0) != 0 &&
+                            path != "/ui" && path != "/ui/";
         if (authRequired && !checkAuth(authHeaderWithQuery)) {
             respond(fd, 401, "{\"status\":401,\"error\":\"unauthorized\"}",
                     "application/json");

@@ -896,4 +896,28 @@ TEST(web_auth_required_on_volume_routes) {
     CHECK_EQ(st, 401);  // bad credentials -> Error(AuthFailed) -> 401
 }
 
+TEST(web_ui_served_without_auth) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+    WebServer server(api, "127.0.0.1", 0);
+    std::string out, ct;
+    int st = server.handle("GET", "/ui", "", "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK_EQ(ct, std::string("text/html; charset=utf-8"));
+    CHECK(out.rfind("<!DOCTYPE html>", 0) == 0);
+    // the shell talks to the JSON API and uses ?token= auth for <img>
+    CHECK(out.find("/auth/login") != std::string::npos);
+    CHECK(out.find("/gallery") != std::string::npos);
+    CHECK(out.find("?token=") != std::string::npos);
+    // handle() itself does not enforce auth (the serve loop does), so the
+    // volume list is served; the shell cannot reach it without a JWT over TCP
+    st = server.handle("GET", "/", "", "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK(out.find("\"status\":0") != std::string::npos);
+}
+
 int main() { return metatest::runAll("access & services"); }
