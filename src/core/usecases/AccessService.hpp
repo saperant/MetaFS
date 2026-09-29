@@ -3,6 +3,7 @@
 #include "core/entities/Errors.hpp"
 #include "core/entities/Item.hpp"
 #include "core/entities/Json.hpp"
+#include "core/ports/extract/SemanticsProvider.hpp"
 #include "core/ports/extract/TextProvider.hpp"
 #include "core/entities/Query.hpp"
 #include "core/ports/crypto/CryptoProvider.hpp"
@@ -147,6 +148,15 @@ public:
     // content yields text (PDFs, scans under OCR, ...) are full-text
     // indexed too. Without one, only plain-text MIMEs are indexed.
     void setTextProvider(std::shared_ptr<extract::TextProvider> tp);
+    // Attach a semantics provider (personas P2 15) so items can be
+    // analyzed by an external faces/objects/sentiment service. Without
+    // one, itemAnalyze reports Errc::Invalid.
+    void setSemanticsProvider(std::shared_ptr<extract::SemanticsProvider> sp);
+    // Run the semantics provider over an item's content and merge the
+    // result under semantics.* (spec semantics.md). Requires write
+    // access to the item; returns the updated metadata.
+    Json itemAnalyze(const AuthContext& ctx, const std::string& vol,
+                     const std::string& uid);
     // Usage report for a user: { "user", "quota" (-1 = unlimited),
     // "usage", "available", "items" } summed over all volumes. Any user
     // may query their own usage; admins may query anyone.
@@ -240,6 +250,7 @@ public:
 
 private:
     std::shared_ptr<extract::TextProvider> textProvider_;
+    std::shared_ptr<extract::SemanticsProvider> semanticsProvider_;
     Item loadItem(const std::string& vol, const std::string& uid);
     void checkRead(const AuthContext& ctx, const std::string& vol,
                    const Item& item);

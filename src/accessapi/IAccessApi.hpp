@@ -86,6 +86,10 @@ public:
     // $match/$project/$unwind/$group/$sort/$limit/$skip/$sample.
     virtual Json itemAggregate(const std::string& vol,
                                const Json& pipeline) = 0;
+    // Semantics analysis (personas P2 15, spec semantics.md): run the
+    // configured provider over the item and merge semantics.* metadata.
+    virtual Json itemAnalyze(const std::string& vol,
+                             const std::string& uid) = 0;
     virtual Json itemRename(const std::string& vol, const std::string& uid,
                             const std::string& newName) = 0;
     virtual Json itemMove(const std::string& vol, const std::string& uid,

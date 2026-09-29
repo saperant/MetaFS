@@ -560,8 +560,12 @@ four personas at once.
     uses per-key indexes (P2 13) for single-key equality queries, so a
     pinned view stays fast at hoarder scale. Volume drop cascades saved
     searches; a name taken by another user is not silently replaced.
-15. **Faces/objects/sentiment cloud services** [spec, cloud.md] — defer
-    until 1 and 5 land, then offer as optional adapters.
+15. **Faces/objects/sentiment cloud services** [spec, cloud.md] [now] —
+    optional `SemanticsProvider` adapter: an admin-configured external
+    command (METAFS_SEMANTICS_CMD='<name>:<mimes>:<cmd>') whose JSON stdout
+    is merged under `semantics.*` via `mfs analyze <uid>` / RPC
+    `item.analyze`. Credentials resolve from METAFS_CLOUD_<NAME>, then
+    $XDG_CONFIG_HOME/metafs/<name>, then /etc/metafs/<name>.
 
 ## Summary verdict
 

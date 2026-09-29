@@ -46,9 +46,9 @@ struct Registrar {
 
 #define CHECK_EQ(a, b)                                                    \
     do {                                                                  \
-        auto x = (a);                                                      \
-        auto y = (b);                                                      \
-        if (!(x == y)) {                                                   \
+        auto metatest_a_ = (a);                                            \
+        auto metatest_b_ = (b);                                                  \
+        if (!(metatest_a_ == metatest_b_)) {                              \
             std::cerr << "    CHECK_EQ failed: " #a " == " #b " ("         \
                       << __FILE__ << ":" << __LINE__ << ")\n";              \
             ++::metatest::failures();                                      \

@@ -146,6 +146,7 @@ void Cli::usage() {
            "  volume unindex <name> <key>           drop a key index\n"
            "  volume indexes <name>                 list key indexes\n"
            "  search save|rm|list|run <name> [query]  saved searches\n"
+           "  analyze <uid>                          run semantics analysis\n"
            "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
            "  find <term|key:term>... [-l|-j] [--all] search, terms ANDed (mfind);\n"
            "    --all searches every volume\n"
@@ -258,6 +259,8 @@ int Cli::run(int argc, char** argv) {
                                          cargs.data());
         if (cmd == "agg") return cmdAgg(static_cast<int>(cargs.size()),
                                         cargs.data());
+        if (cmd == "analyze") return cmdAnalyze(static_cast<int>(cargs.size()),
+                                               cargs.data());
         if (cmd == "search") return cmdSearch(static_cast<int>(cargs.size()),
                                              cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
@@ -1150,6 +1153,17 @@ int Cli::cmdAgg(int argc, char** argv) {
     std::cout << out.dumpPretty();
     return 0;
 }
+int Cli::cmdAnalyze(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.size() != 1) {
+        std::cerr << "analyze <uid>\n";
+        return 1;
+    }
+    Json out = api_->itemAnalyze(volume_, args[0]);
+    std::cout << out.dumpPretty();
+    return 0;
+}
+
 int Cli::cmdSearch(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
     if (args.empty()) {

@@ -1,6 +1,7 @@
 #include "accessapi/LocalAccessApi.hpp"
 #include "accessapi/RpcServer.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/extractors/CommandSemanticsProvider.hpp"
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
@@ -74,6 +75,8 @@ int main(int argc, char** argv) {
         access->setExtractionService(extraction);
         if (auto tp = metafs::extract::textProviderFromEnv())
             access->setTextProvider(tp);
+        if (auto sp = metafs::extract::semanticsProviderFromEnv())
+            access->setSemanticsProvider(sp);
         auto thumbs = std::make_shared<metafs::ThumbService>(
             sqlite, storage, metafs::thumb::makeBuiltInThumbGenerator());
         access->setThumbService(thumbs);
