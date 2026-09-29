@@ -488,6 +488,14 @@ four personas at once.
    it). Available via CLI, RPC (`user.quota`/`user.quotaSet`), and the
    whole Access API surface.
 
+8c. **fsck orphan sweep** [now] — `mfs fsck orphan` (also part of the
+   default pass set) walks the content store via the Storage port's new
+   `list()` and reports objects no metadata points at (item hashes and
+   `thumb.hash` of live *and* trashed items count as referenced, so a
+   recoverable trash item is never a false positive). Local backend walks
+   the shard tree; S3 reports the gap explicitly rather than lying with an
+   empty listing. Surfaced on the whole API surface (`fsck` passes list).
+
 9. **Aggregation pipeline** (`$group`/`$sum`/`$avg`) [spec] — "papers per
    topic", "GB per MIME" as one query instead of client-side loops.
 10. **Group/ACL + volume-sharing grants** [spec, security plan §8] —

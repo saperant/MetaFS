@@ -161,7 +161,7 @@ void Cli::usage() {
            "  dup                                   list duplicates (mdup)\n"
            "  versions <uid>                         list revision chain\n"
            "  mkdir <name> [--parent <uid>]         create folder\n"
-           "  fsck [data|metadata|hash]             check volume (mfsck)\n"
+           "  fsck [data|metadata|hash|orphan]      check volume (mfsck)\n"
            "  fsinfo                                volume info (mfsinfo)\n"
            "  extract <uid>... | --all              re-run metadata extractors\n"           "  marc c|a|t|x <archive> <uid>...        archive backup (see\n"
            "    +v verbose, +z compression)\n"

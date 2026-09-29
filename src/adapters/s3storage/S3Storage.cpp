@@ -219,4 +219,13 @@ bool S3Storage::remove(const std::string& vol, const std::string& hash) {
     return status >= 200 && status < 300;
 }
 
+std::vector<std::string> S3Storage::list(const std::string& vol) {
+    // ListObjectsV2 needs a signed query string, which the minimal SigV4
+    // signer here does not support; the fsck orphan pass reports the gap
+    // instead of silently returning an empty listing.
+    (void)vol;
+    throw std::runtime_error(
+        "S3 storage backend does not support object enumeration");
+}
+
 } // namespace metafs::storage
