@@ -400,7 +400,7 @@ int WebServer::handle(const std::string& method, const std::string& path,
                       std::string& out, std::string& contentType,
                       const std::string& rangeHeader,
                       std::vector<std::string>& extraHeaders) {
-    const std::string& body = bodyIn;
+    const std::string& reqBody = bodyIn;
     contentType = "application/json";
     // tests may pass the query inside the path (serve-loop splits it);
     // normalize here so both shapes work
@@ -494,7 +494,8 @@ int WebServer::handle(const std::string& method, const std::string& path,
             }
             if (method == "DELETE") return routeDelete(segs[0], segs[2], out);
             if (method == "PUT" || method == "POST")
-                return routeUpload(segs[0], segs[2], cleanQuery, body, out);
+                return routeUpload(segs[0], segs[2], cleanQuery,
+                                   reqBody, out);
             Json err = Json::makeObject();
             err.set("status", 405);
             err.set("error", "method not allowed");
@@ -504,7 +505,7 @@ int WebServer::handle(const std::string& method, const std::string& path,
         if (segs.size() >= 3 && segs[1] == "meta") {
             if (method == "GET") return routeMetaGet(segs[0], segs[2], out);
             if (method == "POST" || method == "PATCH")
-                return routeMetaSet(segs[0], segs[2], body, out);
+                return routeMetaSet(segs[0], segs[2], reqBody, out);
         }
         if (segs.size() >= 3 && segs[1] == "mkdir") {
             if (method == "POST")

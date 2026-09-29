@@ -38,7 +38,7 @@ bool ThumbService::generateThumb(const std::string& vol, Item& item) {
     thumb::Image scaled;
     scaled.width = tw;
     scaled.height = th;
-    scaled.rgba.assign(static_cast<size_t>(tw) * th * 4, 0);
+    scaled.rgba.assign(static_cast<size_t>(tw) * static_cast<size_t>(th) * 4, 0);
     if (tw == img.width && th == img.height) {
         scaled.rgba = img.rgba;
     } else {
@@ -58,8 +58,8 @@ bool ThumbService::generateThumb(const std::string& vol, Item& item) {
                              : 0;
                 if (sx < 0) sx = 0;
                 if (sx >= img.width) sx = img.width - 1;
-                size_t src = (static_cast<size_t>(sy) * img.width + sx) * 4;
-                size_t dst = (static_cast<size_t>(y) * tw + x) * 4;
+                size_t src = (static_cast<size_t>(sy) * static_cast<size_t>(img.width) + static_cast<size_t>(sx)) * 4;
+                size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(tw) + static_cast<size_t>(x)) * 4;
                 scaled.rgba[dst] = img.rgba[src];
                 scaled.rgba[dst + 1] = img.rgba[src + 1];
                 scaled.rgba[dst + 2] = img.rgba[src + 2];

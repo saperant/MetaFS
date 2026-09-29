@@ -256,7 +256,7 @@ Json AccessService::archiveAdd(const AuthContext& ctx,
     return archive_->add(vol, path, uids, verbose);
 }
 
-Json AccessService::archiveToc(const AuthContext& ctx,
+Json AccessService::archiveToc(const AuthContext& /*ctx*/,
                               const std::string& path) {
     if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
     return archive_->toc(path);
@@ -530,7 +530,7 @@ Json AccessService::volumeInfo(const AuthContext& ctx, const std::string& name) 
 
 // ---- volume sharing grants (security plan §8, personas P2) -------------
 
-static void requireGrantRight(const AuthContext& ctx, const std::string& vol,
+static void requireGrantRight(const AuthContext& ctx, const std::string& /*vol*/,
                                int64_t ownerId) {
     if (ctx.isAdmin) return;
     if (ownerId != ctx.userId)
@@ -604,7 +604,7 @@ Json AccessService::volumeIndexDrop(const AuthContext& ctx,
     return Json(true);
 }
 
-Json AccessService::volumeIndexList(const AuthContext& ctx,
+Json AccessService::volumeIndexList(const AuthContext& /*ctx*/,
                                      const std::string& vol) {
     requireVolume(vol);
     Json out = Json::makeArray();
@@ -638,7 +638,7 @@ bool AccessService::searchDelete(const AuthContext& ctx,
     return items_->deleteSearch(vol, ctx.userId, name);
 }
 
-Json AccessService::searchList(const AuthContext& ctx,
+Json AccessService::searchList(const AuthContext& /*ctx*/,
                               const std::string& vol) {
     requireVolume(vol);
     Json out = Json::makeArray();
@@ -1343,8 +1343,9 @@ Json AccessService::itemAggregate(const AuthContext& ctx,
             if (n > 0)
                 docs.erase(docs.begin(),
                            docs.begin() +
-                               std::min<size_t>(static_cast<size_t>(n),
-                                                docs.size()));
+                               static_cast<std::ptrdiff_t>(
+                                   std::min<size_t>(static_cast<size_t>(n),
+                                                    docs.size())));
         } else if (name == "$sample") {
             int64_t n = arg.asInt(0);
             if (n >= 0 && static_cast<int64_t>(docs.size()) > n) {

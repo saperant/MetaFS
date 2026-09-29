@@ -24,7 +24,7 @@ std::string CommandTrigger::name() const { return name_; }
 
 std::vector<std::string> CommandTrigger::events() const { return events_; }
 
-void CommandTrigger::fire(const std::string& event, const Json& context) {
+void CommandTrigger::fire(const std::string& /*event*/, const Json& context) {
     // Run the configured command with the event context as a single-quoted
     // JSON argument; stdout/stderr are discarded, exit status matters.
     std::string cmd = "(" + command_ + " " +

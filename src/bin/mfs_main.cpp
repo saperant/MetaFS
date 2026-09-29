@@ -8,7 +8,7 @@
 #include <string>
 
 // Check if a string is a PostgreSQL connection string
-static bool isPostgresConnectionString(const std::string& s) {
+[[maybe_unused]] static bool isPostgresConnectionString(const std::string& s) {
     return s.find("postgresql://") == 0 || s.find("postgres://") == 0 ||
            s.find("host=") != std::string::npos || s.find("dbname=") != std::string::npos;
 }
