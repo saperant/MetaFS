@@ -5,6 +5,10 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <ctime>
+#include <cstdio>
+#include <fstream>
 #include <unistd.h>
 
 #include <cctype>
@@ -35,6 +39,7 @@ std::string statusText(int code) {
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
     case 206: return "Partial Content";
+    case 308: return "Resume Incomplete";
     case 416: return "Range Not Satisfiable";
     default: return "Internal Server Error";
     }
@@ -194,66 +199,231 @@ int WebServer::routeContent(const std::string& vol, const std::string& uid,
     rangeStart = -1;
     rangeEnd = -1;
 
-    // single-range support (multi-range is rare; serve full instead)
+    // Range support: single ranges served as plain 206 slices,
+    // multi-range as multipart/byteranges (RFC 7233).
     if (!rangeHeader.empty() &&
         rangeHeader.rfind("bytes=", 0) == 0) {
         std::string spec = rangeHeader.substr(6);
-        size_t dash = spec.find('-');
-        if (dash != std::string::npos) {
-            bool hasStart = dash > 0;
-            bool hasEnd = dash + 1 < spec.size();
-            int64_t start = -1, end = -1;
-            try {
-                if (hasStart)
-                    start = std::stoll(spec.substr(0, dash));
-                if (hasEnd)
-                    end = std::stoll(spec.substr(dash + 1));
-            } catch (const std::exception&) {
-                start = end = -2;  // unparseable -> ignore range
-            }
-            if (start != -2) {
-                if (!hasStart && hasEnd) {
-                    // suffix range: last N bytes
-                    int64_t n = end;
-                    if (n > total) n = total;
-                    if (n < 0) n = 0;
-                    start = total - n;
-                    end = total - 1;
-                } else if (hasStart) {
-                    if (end < 0 || end >= total) end = total - 1;
+        std::vector<std::pair<int64_t, int64_t>> ranges;
+        size_t start = 0;
+        bool any = false;
+        bool overflow = false;
+        while (start <= spec.size()) {
+            size_t comma = spec.find(',', start);
+            std::string part = spec.substr(
+                start, comma == std::string::npos ? std::string::npos
+                                                  : comma - start);
+            size_t dash = part.find('-');
+            if (dash != std::string::npos) {
+                bool hasStart = dash > 0;
+                bool hasEnd = dash + 1 < part.size();
+                int64_t rs = -1, re = -1;
+                try {
+                    if (hasStart) rs = std::stoll(part.substr(0, dash));
+                    if (hasEnd) re = std::stoll(part.substr(dash + 1));
+                } catch (const std::exception&) {
+                    rs = re = -2;
                 }
-                if (start >= 0 && start < total && start <= end) {
-                    out = data.substr(static_cast<size_t>(start),
-                                      static_cast<size_t>(end - start + 1));
-                    contentLength = end - start + 1;
-                    rangeStart = start;
-                    rangeEnd = end;
-                    return 206;
+                if (rs != -2) {
+                    if (!hasStart && hasEnd) {
+                        int64_t nn = re;
+                        if (nn > total) nn = total;
+                        if (nn < 0) nn = 0;
+                        rs = total - nn;
+                        re = total - 1;
+                    } else if (hasStart) {
+                        if (re < 0 || re >= total) re = total - 1;
+                    }
+                    if (rs >= 0 && rs < total && rs <= re) {
+                        ranges.push_back({rs, re});
+                        any = true;
+                    } else if (rs >= total) {
+                        overflow = true;
+                    }
                 }
-                Json body = Json::makeObject();
-                body.set("status", 416);
-                body.set("error", "range not satisfiable");
-                out = body.dump();
-                contentType = "application/json";
-                return 416;
             }
+            if (comma == std::string::npos) break;
+            start = comma + 1;
+        }
+        if (any) {
+            if (ranges.size() == 1) {
+                out = data.substr(static_cast<size_t>(ranges[0].first),
+                                  static_cast<size_t>(ranges[0].second -
+                                                      ranges[0].first + 1));
+                contentLength = ranges[0].second - ranges[0].first + 1;
+                rangeStart = ranges[0].first;
+                rangeEnd = ranges[0].second;
+                return 206;
+            }
+            std::string boundary = "metafs-" +
+                                   std::to_string(::getpid()) + "-" +
+                                   std::to_string(::time(nullptr));
+            std::string body;
+            for (const auto& r : ranges) {
+                body += "--" + boundary + "\r\n";
+                body += "Content-Type: " + contentType + "\r\n";
+                body += "Content-Range: bytes " +
+                        std::to_string(r.first) + "-" +
+                        std::to_string(r.second) + "/" +
+                        std::to_string(total) + "\r\n\r\n";
+                body += data.substr(static_cast<size_t>(r.first),
+                                    static_cast<size_t>(r.second -
+                                                        r.first + 1));
+                body += "\r\n";
+            }
+            body += "--" + boundary + "--\r\n";
+            contentType = "multipart/byteranges; boundary=" + boundary;
+            out = std::move(body);
+            contentLength = static_cast<int64_t>(out.size());
+            rangeStart = ranges[0].first;
+            rangeEnd = ranges.back().second;
+            return 206;
+        }
+        if (overflow) {
+            Json body = Json::makeObject();
+            body.set("status", 416);
+            body.set("error", "range not satisfiable");
+            out = body.dump();
+            contentType = "application/json";
+            return 416;
         }
     }
     out = std::move(data);
     return 200;
 }
 
+namespace {
+
+std::string stagingKey(const std::string& vol, const std::string& name,
+                       const std::string& parent) {
+    unsigned long h = 5381;
+    std::string in = vol + "/" + parent + "/" + name;
+    for (char c : in) h = ((h << 5) + h) + static_cast<unsigned long>(c);
+    return std::to_string(h);
+}
+
+}  // namespace
+
 int WebServer::routeUpload(const std::string& vol, const std::string& name,
                            const std::string& query, const std::string& body,
-                           std::string& out) {
+                           std::string& out,
+                           const std::string& contentRange) {
     // parent from ?parent=<uid> (optional, default root "0")
     std::string parent = "0";
     std::string q = urlDecode(query);
     if (q.rfind("parent=", 0) == 0 && q.size() > 7) parent = q.substr(7);
     size_t amp = parent.find('&');
     if (amp != std::string::npos) parent = parent.substr(0, amp);
+    if (contentRange.empty()) {
+        Json meta = api_->itemPutData(
+            vol, name, parent, body.data(), body.size());
+        Json bodyOut = Json::makeObject();
+        bodyOut.set("status", 0);
+        bodyOut.set("uid", meta.get("uid").asString());
+        bodyOut.set("name", meta.get("name").asString());
+        bodyOut.set("size", meta.get("size"));
+        bodyOut.set("mime", meta.get("mime").asString());
+        out = bodyOut.dump();
+        return 200;
+    }
+
+    // Resumable chunked upload (Content-Range: bytes s-e/total)
+    std::string dir = "/tmp/metafs-upload";
+    ::mkdir(dir.c_str(), 0755);
+    std::string key = stagingKey(vol, name, parent);
+    std::string stagePath = dir + "/" + key + ".part";
+    int64_t chunkStart = -1, chunkEnd = -1, total = -1;
+    std::string cr = contentRange;
+    while (!cr.empty() && std::isspace(
+                              static_cast<unsigned char>(cr.front())))
+        cr.erase(cr.begin());
+    if (cr.rfind("bytes ", 0) != 0) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "invalid Content-Range");
+        out = err.dump();
+        return 400;
+    }
+    std::string spec = cr.substr(6);
+    if (spec.rfind("*/", 0) == 0) {
+        // probe: report staged size
+        struct stat st;
+        int64_t staged = ::stat(stagePath.c_str(), &st) == 0
+                             ? static_cast<int64_t>(st.st_size)
+                             : 0;
+        Json probe = Json::makeObject();
+        probe.set("status", 308);
+        probe.set("received", static_cast<double>(staged));
+        out = probe.dump();
+        return 308;
+    }
+    size_t slash = spec.find('/');
+    size_t dash = spec.find('-');
+    if (slash == std::string::npos || dash == std::string::npos ||
+        dash > slash) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "invalid Content-Range");
+        out = err.dump();
+        return 400;
+    }
+    try {
+        chunkStart = std::stoll(spec.substr(0, dash));
+        chunkEnd = std::stoll(spec.substr(dash + 1, slash - dash - 1));
+        total = std::stoll(spec.substr(slash + 1));
+    } catch (const std::exception&) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "invalid Content-Range");
+        out = err.dump();
+        return 400;
+    }
+    if (chunkStart < 0 || chunkEnd < chunkStart ||
+        total <= 0 || chunkEnd >= total) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "invalid Content-Range");
+        out = err.dump();
+        return 400;
+    }
+    struct stat st;
+    int64_t staged = ::stat(stagePath.c_str(), &st) == 0
+                         ? static_cast<int64_t>(st.st_size)
+                         : 0;
+    if (chunkStart != staged) {
+        // out-of-order chunk: tell the client where to resume
+        Json resume = Json::makeObject();
+        resume.set("status", 308);
+        resume.set("received", static_cast<double>(staged));
+        out = resume.dump();
+        return 308;
+    }
+    {
+        std::ofstream stage(stagePath, std::ios::app | std::ios::binary);
+        if (!stage) {
+            Json err = Json::makeObject();
+            err.set("status", 500);
+            err.set("error", "cannot stage chunk");
+            out = err.dump();
+            return 500;
+        }
+        stage.write(body.data(), static_cast<std::streamsize>(body.size()));
+    }
+    staged += static_cast<int64_t>(body.size());
+    if (staged < total) {
+        Json prog = Json::makeObject();
+        prog.set("status", 308);
+        prog.set("received", static_cast<double>(staged));
+        prog.set("total", static_cast<double>(total));
+        out = prog.dump();
+        return 308;
+    }
+    std::ifstream assembled(stagePath, std::ios::binary);
+    std::string full((std::istreambuf_iterator<char>(assembled)),
+                     std::istreambuf_iterator<char>());
+    std::remove(stagePath.c_str());
     Json meta = api_->itemPutData(
-        vol, name, parent, body.data(), body.size());
+        vol, name, parent, full.data(), full.size());
     Json bodyOut = Json::makeObject();
     bodyOut.set("status", 0);
     bodyOut.set("uid", meta.get("uid").asString());
@@ -399,7 +569,8 @@ int WebServer::handle(const std::string& method, const std::string& path,
                       const std::string& query, const std::string& bodyIn,
                       std::string& out, std::string& contentType,
                       const std::string& rangeHeader,
-                      std::vector<std::string>& extraHeaders) {
+                      std::vector<std::string>& extraHeaders,
+                      const std::string& contentRange) {
     const std::string& reqBody = bodyIn;
     contentType = "application/json";
     // tests may pass the query inside the path (serve-loop splits it);
@@ -495,7 +666,7 @@ int WebServer::handle(const std::string& method, const std::string& path,
             if (method == "DELETE") return routeDelete(segs[0], segs[2], out);
             if (method == "PUT" || method == "POST")
                 return routeUpload(segs[0], segs[2], cleanQuery,
-                                   reqBody, out);
+                                   reqBody, out, contentRange);
             Json err = Json::makeObject();
             err.set("status", 405);
             err.set("error", "method not allowed");
@@ -572,7 +743,8 @@ void WebServer::serve() {
         char buf[8192];
         ssize_t n;
         bool headerDone = false;
-        std::string method, path, query, authHeader, rangeHeader;
+        std::string method, path, query, authHeader, rangeHeader,
+            contentRangeHeader;
         size_t contentLength = 0;
         while (!headerDone && (n = ::recv(fd, buf, sizeof(buf), 0)) > 0) {
             raw.append(buf, buf + n);
@@ -600,6 +772,9 @@ void WebServer::serve() {
                 authHeader = line.substr(std::strlen("Authorization:"));
             if (line.rfind("Range:", 0) == 0)
                 rangeHeader = line.substr(std::strlen("Range:"));
+            if (line.rfind("Content-Range:", 0) == 0)
+                contentRangeHeader =
+                    line.substr(std::strlen("Content-Range:"));
             if (line.rfind("Content-Length:", 0) == 0)
                 contentLength =
                     std::stoul(
@@ -612,6 +787,14 @@ void WebServer::serve() {
         while (!rangeHeader.empty() &&
                std::isspace(static_cast<unsigned char>(rangeHeader.back())))
             rangeHeader.pop_back();
+        while (!contentRangeHeader.empty() &&
+               std::isspace(static_cast<unsigned char>(
+                   contentRangeHeader.front())))
+            contentRangeHeader.erase(contentRangeHeader.begin());
+        while (!contentRangeHeader.empty() &&
+               std::isspace(static_cast<unsigned char>(
+                   contentRangeHeader.back())))
+            contentRangeHeader.pop_back();
         // enforce auth on /{volume} routes (security plan §1); browsers
         // cannot set the Authorization header on <img> tags, so the token
         // may also arrive as ?token=<jwt> in the query string
@@ -642,7 +825,7 @@ void WebServer::serve() {
         std::string contentType;
         std::vector<std::string> extraHeaders;
         int status = handle(method, path, query, body, out, contentType,
-                            rangeHeader, extraHeaders);
+                            rangeHeader, extraHeaders, contentRangeHeader);
         if (extraHeaders.empty())
             respond(fd, status, out, contentType);
         else

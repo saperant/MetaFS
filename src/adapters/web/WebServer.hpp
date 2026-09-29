@@ -51,7 +51,8 @@ public:
                const std::string& query, const std::string& body,
                std::string& out, std::string& contentType,
                const std::string& rangeHeader = "",
-               std::vector<std::string>& extraHeaders = noExtraHeaders());
+               std::vector<std::string>& extraHeaders = noExtraHeaders(),
+               const std::string& contentRange = "");
 
 private:
     int routeVolumes(std::string& out);
@@ -66,9 +67,13 @@ private:
                      int64_t& rangeStart, int64_t& rangeEnd,
                      int64_t& rangeTotal);
     // Raw-body upload; name from the path, parent from ?parent=.
+    // With a Content-Range header the body is treated as one chunk of
+    // a resumable upload: chunks are staged and assembled into a single
+    // itemPutData when the last chunk arrives. "bytes */total" probes
+    // report the currently staged offset.
     int routeUpload(const std::string& vol, const std::string& name,
                     const std::string& query, const std::string& body,
-                    std::string& out);
+                    std::string& out, const std::string& contentRange = "");
     int routeMetaGet(const std::string& vol, const std::string& uid,
                      std::string& out);
     int routeMetaSet(const std::string& vol, const std::string& uid,
