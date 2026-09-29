@@ -730,6 +730,77 @@ TEST(web_content_and_write_routes) {
     CHECK_EQ(st, 400);
 }
 
+TEST(web_multi_range_and_resumable_upload) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+    WebServer server(api, "127.0.0.1", 0);
+    api->authRegister("alice", "password123", true);
+    api->volumeCreate("beta");
+    std::string out, ct;
+    std::string payload = "0123456789abcdefghij";  // 20 bytes
+    std::vector<std::string> extra;
+    int st = server.handle("PUT", "/beta/files/data.bin?parent=0", "",
+                           payload, out, ct);
+    CHECK_EQ(st, 200);
+    std::string uid = Json::parse(out).get("uid").asString();
+
+    // multi-range request -> multipart/byteranges
+    st = server.handle("GET", "/beta/files/" + uid, "", "", out, ct,
+                       "bytes=0-4,10-14", extra);
+    CHECK_EQ(st, 206);
+    CHECK(ct.rfind("multipart/byteranges; boundary=", 0) == 0);
+    CHECK(out.find("Content-Range: bytes 0-4/20") != std::string::npos);
+    CHECK(out.find("Content-Range: bytes 10-14/20") != std::string::npos);
+    CHECK(out.find("01234") != std::string::npos);
+    CHECK(out.find("abcde") != std::string::npos);
+
+    // mixed valid/invalid ranges: valid ones served
+    st = server.handle("GET", "/beta/files/" + uid, "", "", out, ct,
+                       "bytes=0-2,999-1000", extra);
+    CHECK_EQ(st, 206);
+    CHECK(out.find("012") != std::string::npos);
+
+    // resumable upload: two chunks
+    std::string big = "chunk-one--" "chunk-two--";  // 20 bytes
+    std::string name = "resumable.bin";
+    st = server.handle("PUT", "/beta/files/" + name + "?parent=0", "",
+                       big.substr(0, 11), out, ct, "", extra,
+                       "bytes 0-10/20");
+    CHECK_EQ(st, 308);
+    CHECK_EQ(Json::parse(out).get("received").asInt(-1), int64_t(11));
+
+    // probe: how much has been received?
+    st = server.handle("PUT", "/beta/files/" + name + "?parent=0", "",
+                       "", out, ct, "", extra, "bytes */20");
+    CHECK_EQ(st, 308);
+    CHECK_EQ(Json::parse(out).get("received").asInt(-1), int64_t(11));
+
+    // out-of-order chunk -> told to resume at 11
+    st = server.handle("PUT", "/beta/files/" + name + "?parent=0", "",
+                       "xxxx", out, ct, "", extra, "bytes 5-8/20");
+    CHECK_EQ(st, 308);
+    CHECK_EQ(Json::parse(out).get("received").asInt(-1), int64_t(11));
+
+    // final chunk -> assembled item
+    st = server.handle("PUT", "/beta/files/" + name + "?parent=0", "",
+                       big.substr(11), out, ct, "", extra,
+                       "bytes 11-19/20");
+    CHECK_EQ(st, 200);
+    std::string uid2 = Json::parse(out).get("uid").asString();
+    st = server.handle("GET", "/beta/files/" + uid2, "", "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK_EQ(out, big);
+
+    // invalid Content-Range
+    st = server.handle("PUT", "/beta/files/x.bin?parent=0", "",
+                       "y", out, ct, "", extra, "bytes 5-3/10");
+    CHECK_EQ(st, 400);
+}
+
 TEST(web_thumb_and_gallery_routes) {
     std::string root = mkTempDir();
     LocalAccessApi::Options opts;

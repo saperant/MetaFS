@@ -394,8 +394,10 @@ four personas at once.
    uploads raw bodies (extractors run on write), plus `POST .../meta/
    {uid}` (JSON patch), `POST .../mkdir/{name}`, `DELETE .../files/{uid}`
    (trash), and `POST .../extract/{uid}|--all` routes — all behind JWT
-   [now]. This exceeds upstream's read-mostly REST. (Multi-range and
-   resumable chunked upload remain [gap].)
+   [now]. This exceeds upstream's read-mostly REST. Multi-range requests
+   are served as `multipart/byteranges` and uploads carry resumable
+   chunk semantics via `Content-Range` (staged chunks, `bytes */total`
+   probe, 308 resumeIncomplete) [now].
 3. **Thumbnails (`thumb.*`) + a minimal web gallery** [spec]. The
    non-technical persona has no interface at all until this exists.
    **Landed**: a thumbnail pipeline now runs like the extractors — a
