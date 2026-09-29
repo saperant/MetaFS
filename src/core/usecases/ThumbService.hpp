@@ -5,6 +5,7 @@
 #include "core/entities/Json.hpp"
 #include "core/ports/db/ItemRepository.hpp"
 #include "core/ports/storage/Storage.hpp"
+#include "core/ports/thumb/PosterProvider.hpp"
 #include "core/ports/thumb/ThumbGenerator.hpp"
 #include <memory>
 #include <string>
@@ -37,6 +38,12 @@ public:
     // gallery grids line up (personas P3). Off by default.
     void setPadToSquare(bool pad) { padToSquare_ = pad; }
     bool padToSquare() const { return padToSquare_; }
+    // Poster provider (personas P3: video poster frames): when the
+    // built-in generator cannot decode a mime (video/*), the provider
+    // extracts a still frame which is then scaled like any image.
+    void setPosterProvider(std::shared_ptr<thumb::PosterProvider> pp) {
+        posterProvider_ = std::move(pp);
+    }
 
     // Generate (or re-generate) the thumbnail for the item and store it as a
     // content object, updating the item's thumb.* metadata. Returns false for
@@ -61,6 +68,7 @@ private:
     std::shared_ptr<thumb::ThumbGenerator> generator_;
     int maxDim_ = 256;
     bool padToSquare_ = false;
+    std::shared_ptr<thumb::PosterProvider> posterProvider_;
 };
 
 }  // namespace metafs
