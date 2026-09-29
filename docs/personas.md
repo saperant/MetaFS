@@ -413,8 +413,10 @@ four personas at once.
    RPC methods, and `mfs thumb <uid> <dst>`; browsers can authenticate
    `<img>` requests via `?token=<jwt>` [now]. Pad-to-square for a pretty grid landed: `METAFS_THUMB_SQUARE=1`
    centers thumbnails on a transparent square canvas and records the
-   padded dimensions [now]. Still missing: video poster frames and
-   WebP/HEIC [gap].
+   padded dimensions [now]. Video poster frames landed too: a
+   `PosterProvider` plugin (`METAFS_POSTER_CMD='<mimes>:<command>'`,
+   e.g. an ffmpeg one-liner) extracts a still frame which is scaled
+   like any image [now]. Still missing: WebP/HEIC [gap].
 
 ### P1 — strong differentiators
 

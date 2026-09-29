@@ -12,6 +12,7 @@
 #include "core/usecases/AccessService.hpp"
 #include "core/usecases/AuthService.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
+#include "adapters/thumbs/CommandPosterProvider.hpp"
 #include "core/usecases/ExtractionService.hpp"
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "core/usecases/ThumbService.hpp"
@@ -85,6 +86,8 @@ int main(int argc, char** argv) {
         const char* square = std::getenv("METAFS_THUMB_SQUARE");
         if (square && *square && *square != '0')
             thumbs->setPadToSquare(true);
+        if (auto pp = metafs::thumb::posterProviderFromEnv())
+            thumbs->setPosterProvider(pp);
         access->setThumbService(thumbs);
         auto triggers = std::make_shared<metafs::TriggerService>();
         for (auto& t : metafs::trigger::loadCommandTriggers(

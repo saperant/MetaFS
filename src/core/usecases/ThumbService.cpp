@@ -14,7 +14,10 @@ ThumbService::ThumbService(std::shared_ptr<db::ItemRepository> items,
 bool ThumbService::generateThumb(const std::string& vol, Item& item) {
     if (item.isFolder() || item.deleted()) return false;
     const std::string& mime = item.mime();
-    if (!generator_ || !generator_->supports(mime)) return false;
+    if (!generator_) return false;
+    if (!generator_->supports(mime) &&
+        !(posterProvider_ && posterProvider_->applies(mime)))
+        return false;
     if (item.hash().empty()) return false;
     std::vector<uint8_t> data;
     try {
@@ -23,7 +26,15 @@ bool ThumbService::generateThumb(const std::string& vol, Item& item) {
         return false;
     }
     thumb::Image img;
-    if (!generator_->decode(data.data(), data.size(), mime, img)) return false;
+    bool decoded = generator_->decode(data.data(), data.size(), mime, img);
+    if (!decoded && posterProvider_ && posterProvider_->applies(mime)) {
+        std::vector<uint8_t> frame =
+            posterProvider_->poster(data.data(), data.size(), mime);
+        if (!frame.empty())
+            decoded = generator_->decode(frame.data(), frame.size(),
+                                         "image/png", img);
+    }
+    if (!decoded) return false;
     // nearest-neighbor scale to fit maxDim_ x maxDim_ (aspect preserved)
     double scale = 1.0;
     if (img.width > maxDim_ || img.height > maxDim_) {

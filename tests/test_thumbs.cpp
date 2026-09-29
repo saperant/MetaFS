@@ -4,6 +4,7 @@
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
+#include "adapters/thumbs/CommandPosterProvider.hpp"
 #include "core/entities/Item.hpp"
 #include "core/usecases/AccessService.hpp"
 #include "core/usecases/ThumbService.hpp"
@@ -249,6 +250,39 @@ TEST(thumb_pad_to_square) {
     Json sq = f.put("square.png", makePng(10, 10), "image/png");
     CHECK_EQ(sq.getPath("thumb.width").asInt(0), 10);
     CHECK_EQ(sq.getPath("thumb.height").asInt(0), 10);
+}
+
+TEST(video_poster_frame_via_provider) {
+    Fixture f;
+    // stub provider: "extracts" a fixed PNG frame for any video/*
+    std::vector<uint8_t> frame = makePng(40, 20);
+    std::string framePath = f.root + "/frame.png";
+    std::FILE* fp = std::fopen(framePath.c_str(), "wb");
+    std::fwrite(frame.data(), 1, frame.size(), fp);
+    std::fclose(fp);
+    auto pp = std::make_shared<thumb::CommandPosterProvider>(
+        std::vector<std::string>{"video/*"}, "cat " + framePath);
+    f.thumbs->setPosterProvider(pp);
+
+    Json meta = f.put("clip.mp4", std::vector<uint8_t>{1, 2, 3, 4},
+                      "video/mp4");
+    CHECK(meta.getPath("thumb.hash").isString());
+    CHECK_EQ(meta.getPath("thumb.width").asInt(0), 16);
+    CHECK_EQ(meta.getPath("thumb.height").asInt(0), 8);
+    std::vector<uint8_t> thumbData = f.storage->readAll(
+        "v", meta.getPath("thumb.hash").asString());
+    auto gen = thumb::makeBuiltInThumbGenerator();
+    thumb::Image img;
+    CHECK(gen->decode(thumbData.data(), thumbData.size(), "image/png", img));
+    CHECK_EQ(img.width, 16);
+    CHECK_EQ(img.height, 8);
+}
+
+TEST(video_without_provider_no_thumb) {
+    Fixture f;
+    Json meta = f.put("clip.mp4", std::vector<uint8_t>{1, 2, 3, 4},
+                      "video/mp4");
+    CHECK(!meta.getPath("thumb.hash").isString());
 }
 
 TEST(thumb_lazy_generation_and_item_thumb) {

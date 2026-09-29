@@ -84,6 +84,7 @@ metafs_warnings(metafs_extractors)
 # encode) + the ThumbService use case (spec handbook 9, `thumb.*` keys).
 add_library(metafs_thumbs
   adapters/thumbs/BuiltInThumbs.cpp
+  adapters/thumbs/CommandPosterProvider.cpp
 )
 target_include_directories(metafs_thumbs PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_thumbs PUBLIC metafs_core)

@@ -9,6 +9,7 @@
 #include "core/usecases/ArchiveService.hpp"
 #include "core/usecases/TriggerService.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
+#include "adapters/thumbs/CommandPosterProvider.hpp"
 #include "core/usecases/ThumbService.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/opensslcrypto/OpenSslCrypto.hpp"
@@ -81,6 +82,8 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     const char* square = std::getenv("METAFS_THUMB_SQUARE");
     if (square && *square && *square != '0')
         thumbs->setPadToSquare(true);
+    if (auto pp = thumb::posterProviderFromEnv())
+        thumbs->setPosterProvider(pp);
     access_->setThumbService(thumbs);
     // Location lookup (spec quickreference "Location/GPS"): a cities500
     // dump at <root>/cities500.txt when present, built-in fallback cities
