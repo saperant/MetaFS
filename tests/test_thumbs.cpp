@@ -135,7 +135,7 @@ TEST(thumb_png_roundtrip_and_dimensions) {
     CHECK(gen->supports("image/png"));
     CHECK(gen->supports("image/jpeg"));
     CHECK(gen->supports("image/gif"));
-    CHECK(!gen->supports("image/webp"));
+    CHECK(gen->supports("image/webp"));
     CHECK(!gen->supports("text/plain"));
 
     std::vector<uint8_t> png = makePng(40, 20);
@@ -171,6 +171,42 @@ TEST(thumb_png_encode_produces_valid_png) {
     CHECK_EQ(img.height, 8);
 }
 
+std::vector<uint8_t> gradientWebp() {
+    return {
+        0x52, 0x49, 0x46, 0x46, 0x32, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x4C, 0x25, 0x00, 0x00, 0x00, 0x2F, 0x06, 0x00, 0x01,
+        0x00, 0xB9, 0x8C, 0xE8, 0x7F, 0xEC, 0x22, 0xA2, 0xFF, 0x01, 0x85, 0x6C,
+        0x23, 0x40, 0xE7, 0x74, 0xFE, 0x76, 0xBF, 0xC1, 0xA0, 0x08, 0x04, 0x52,
+        0x9C, 0xC0, 0x08, 0xC7, 0x04, 0x00, 0x4C, 0xD2, 0x17, 0x00};
+}
+
+std::vector<uint8_t> paletteWebp() {
+    return {
+        0x52, 0x49, 0x46, 0x46, 0x36, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x4C, 0x2A, 0x00, 0x00, 0x00, 0x2F, 0x07, 0xC0, 0x01,
+        0x00, 0x1F, 0x20, 0x10, 0x48, 0xDA, 0x1F, 0x7A, 0x8D, 0xF9, 0x17, 0x10,
+        0x14, 0xF9, 0x3F, 0xDA, 0xFC, 0x07, 0x5F, 0x24, 0x40, 0x41, 0xDB, 0x36,
+        0x4C, 0x49, 0x96, 0x64, 0x49, 0xBE, 0x0D, 0x44, 0x44, 0xFF, 0xC3, 0xFC,
+        0xD0, 0x07};
+}
+
+std::vector<uint8_t> alphaWebp() {
+    return {
+        0x52, 0x49, 0x46, 0x46, 0x90, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x4C, 0x84, 0x00, 0x00, 0x00, 0x2F, 0x27, 0x40, 0x07,
+        0x10, 0xB9, 0x0A, 0x44, 0xF4, 0x3F, 0x76, 0x51, 0x88, 0xE8, 0x7F, 0xC0,
+        0x68, 0xDB, 0x36, 0x93, 0x69, 0xFF, 0xEC, 0xFF, 0x37, 0x0C, 0x0E, 0x0E,
+        0x29, 0x68, 0xDB, 0x46, 0xDA, 0x77, 0x67, 0xFE, 0xE4, 0x8A, 0xC7, 0x81,
+        0x24, 0x49, 0xA6, 0x35, 0xCF, 0xB6, 0x6D, 0xBF, 0xF7, 0x6D, 0x5B, 0xF7,
+        0x3F, 0xCF, 0x0F, 0x01, 0x49, 0xE2, 0xF3, 0xE8, 0xF9, 0x0F, 0x1A, 0xA6,
+        0x60, 0xFE, 0x01, 0x40, 0x07, 0x0F, 0x12, 0xF4, 0xB0, 0xC1, 0x43, 0x1C,
+        0x39, 0x54, 0xE8, 0x63, 0x86, 0x0D, 0x77, 0xFC, 0x08, 0x11, 0x4F, 0x1A,
+        0x39, 0xCA, 0xA9, 0xA3, 0x45, 0x3F, 0xA3, 0x98, 0x60, 0x36, 0x8B, 0x58,
+        0x61, 0x33, 0xBB, 0x38, 0xE0, 0x34, 0x97, 0xB8, 0xE1, 0x31, 0xAF, 0xF8,
+        0xE0, 0x77, 0x16, 0xCA, 0x82, 0x2C, 0xFC, 0x2C, 0x6A, 0xA8, 0x1B, 0xAA,
+        0x86, 0x72, 0xA4, 0xCD, 0x7E, 0x45, 0x59, 0x00};
+}
+
 TEST(thumb_gif_decode) {
     auto gen = thumb::makeBuiltInThumbGenerator();
     std::vector<uint8_t> gif = makeGif();
@@ -186,6 +222,79 @@ TEST(thumb_gif_decode) {
     CHECK_EQ(img.rgba[7], 0xFF);  // A of green
     CHECK_EQ(img.rgba[8], 0x00);  // R of pixel 2 (unset)
     CHECK_EQ(img.rgba[11], 0x00);// A of pixel 2 (transparent)
+}
+
+TEST(thumb_webp_decode_gradient) {
+    auto gen = thumb::makeBuiltInThumbGenerator();
+    std::vector<uint8_t> webp = gradientWebp();
+    thumb::Image img;
+    CHECK(gen->decode(webp.data(), webp.size(), "image/webp", img));
+    CHECK_EQ(img.width, 7);
+    CHECK_EQ(img.height, 5);
+    size_t p00 = 0;
+    CHECK_EQ(img.rgba[p00], 0);      // R(0,0)
+    CHECK_EQ(img.rgba[p00 + 1], 0);  // G
+    CHECK_EQ(img.rgba[p00 + 2], 0);  // B
+    CHECK_EQ(img.rgba[p00 + 3], 0xFF);
+    size_t p64 = (4 * 7 + 6) * 4;
+    CHECK_EQ(img.rgba[p64], 240);
+    CHECK_EQ(img.rgba[p64 + 1], 204);
+    CHECK_EQ(img.rgba[p64 + 2], 194);
+    CHECK_EQ(img.rgba[p64 + 3], 0xFF);
+}
+
+TEST(thumb_webp_decode_palette) {
+    auto gen = thumb::makeBuiltInThumbGenerator();
+    std::vector<uint8_t> webp = paletteWebp();
+    thumb::Image img;
+    CHECK(gen->decode(webp.data(), webp.size(), "image/webp", img));
+    CHECK_EQ(img.width, 8);
+    CHECK_EQ(img.height, 8);
+    size_t p00 = 0;
+    CHECK_EQ(img.rgba[p00], 255);      // R(0,0) red
+    CHECK_EQ(img.rgba[p00 + 1], 0);
+    CHECK_EQ(img.rgba[p00 + 2], 0);
+    CHECK_EQ(img.rgba[p00 + 3], 0xFF);
+    size_t p77 = (7 * 8 + 7) * 4;
+    CHECK_EQ(img.rgba[p77], 255);      // R(7,7) yellow
+    CHECK_EQ(img.rgba[p77 + 1], 255);
+    CHECK_EQ(img.rgba[p77 + 2], 0);
+    CHECK_EQ(img.rgba[p77 + 3], 0xFF);
+}
+
+TEST(thumb_webp_decode_alpha_and_lz77) {
+    auto gen = thumb::makeBuiltInThumbGenerator();
+    std::vector<uint8_t> webp = alphaWebp();
+    thumb::Image img;
+    CHECK(gen->decode(webp.data(), webp.size(), "image/webp", img));
+    CHECK_EQ(img.width, 40);
+    CHECK_EQ(img.height, 30);
+    size_t p00 = 0;
+    CHECK_EQ(img.rgba[p00 + 3], 128);  // (0+0)%3 == 0 -> alpha 128
+    size_t p34 = (4 * 40 + 3) * 4;     // known ground truth
+    CHECK_EQ(img.rgba[p34], 33);
+    CHECK_EQ(img.rgba[p34 + 1], 50);
+    CHECK_EQ(img.rgba[p34 + 2], 13);
+    CHECK_EQ(img.rgba[p34 + 3], 255);
+    size_t p1020 = (20 * 40 + 10) * 4;  // row 20 repeats row 5 (LZ77)
+    CHECK_EQ(img.rgba[p1020], img.rgba[(5 * 40 + 10) * 4]);
+    CHECK_EQ(img.rgba[p1020 + 1], img.rgba[(5 * 40 + 10) * 4 + 1]);
+    CHECK_EQ(img.rgba[p1020 + 3], img.rgba[(5 * 40 + 10) * 4 + 3]);
+}
+
+TEST(thumb_webp_thumbnail_generated) {
+    Fixture f;
+    Json meta = f.put("pic.webp", alphaWebp(), "image/webp");
+    CHECK(meta.getPath("thumb.hash").isString());
+    CHECK_EQ(meta.getPath("thumb.width").asInt(0), 16);
+    CHECK_EQ(meta.getPath("thumb.height").asInt(0), 12);
+    std::vector<uint8_t> thumbData = f.storage->readAll(
+        "v", meta.getPath("thumb.hash").asString());
+    auto gen = thumb::makeBuiltInThumbGenerator();
+    thumb::Image img;
+    CHECK(gen->decode(thumbData.data(), thumbData.size(), "image/png", img));
+    CHECK_EQ(img.width, 16);
+    CHECK_EQ(img.height, 12);
 }
 
 TEST(thumb_service_generates_and_scales) {

@@ -418,7 +418,12 @@ four personas at once.
    padded dimensions [now]. Video poster frames landed too: a
    `PosterProvider` plugin (`METAFS_POSTER_CMD='<mimes>:<command>'`,
    e.g. an ffmpeg one-liner) extracts a still frame which is scaled
-   like any image [now]. Still missing: WebP/HEIC [gap].
+   like any image [now]. Lossless WebP decodes natively in the built-in
+   generator (VP8L: predictors, palette, color cache and LZ77) so
+   thumbnails and `image.width`/`image.height` extraction work for
+   `image/webp` [now]; lossy WebP (VP8) and HEIC decode via the poster
+   provider (`METAFS_POSTER_CMD='image/webp,image/heic:dwebp ...'` etc.)
+   [now].
 
 ### P1 — strong differentiators
 

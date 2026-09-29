@@ -172,7 +172,7 @@ public:
 
     bool applies(const std::string& mime) const override {
         return mime == "image/jpeg" || mime == "image/png" ||
-               mime == "image/gif";
+               mime == "image/gif" || mime == "image/webp";
     }
 
     Json extract(const uint8_t* data, size_t size,
@@ -183,6 +183,7 @@ public:
         if (mime == "image/png" && !pngDims(data, size, w, h)) return patch;
         if (mime == "image/gif" && !gifDims(data, size, w, h)) return patch;
         if (mime == "image/jpeg" && !jpegDims(data, size, w, h)) return patch;
+        if (mime == "image/webp" && !webpDims(data, size, w, h)) return patch;
         if (w <= 0 || h <= 0) return patch;
         patch.set("width", static_cast<double>(w));
         patch.set("height", static_cast<double>(h));
@@ -308,6 +309,38 @@ private:
                 }
             }
         }
+    }
+
+    static bool webpDims(const uint8_t* d, size_t n, int64_t& w, int64_t& h) {
+        if (n < 30 || std::memcmp(d, "RIFF", 4) != 0 ||
+            std::memcmp(d + 8, "WEBP", 4) != 0)
+            return false;
+        if (std::memcmp(d + 12, "VP8L", 4) == 0 && d[20] == 0x2F) {
+            uint32_t bits = static_cast<uint32_t>(d[21]) |
+                            (static_cast<uint32_t>(d[22]) << 8) |
+                            (static_cast<uint32_t>(d[23]) << 16);
+            w = static_cast<int64_t>(bits & 0x3FFF) + 1;
+            h = static_cast<int64_t>((bits >> 14) & 0x3FFF) + 1;
+            return true;
+        }
+        if (std::memcmp(d + 12, "VP8 ", 4) == 0 && n >= 30) {
+            const uint8_t* f = d + 20;
+            if (f[3] != 0x9D || f[4] != 0x01 || f[5] != 0x2A) return false;
+            w = static_cast<int64_t>(f[6]) |
+                ((static_cast<int64_t>(f[7]) & 0x3F) << 8);
+            h = static_cast<int64_t>(f[8]) | (static_cast<int64_t>(f[9]) << 8);
+            return true;
+        }
+        if (std::memcmp(d + 12, "VP8X", 4) == 0 && n >= 30) {
+            w = static_cast<int64_t>(d[24]) |
+                (static_cast<int64_t>(d[25]) << 8) |
+                (static_cast<int64_t>(d[26]) << 16);
+            h = static_cast<int64_t>(d[27]) |
+                (static_cast<int64_t>(d[28]) << 8) |
+                (static_cast<int64_t>(d[29]) << 16);
+            return w > 0 || h > 0;
+        }
+        return false;
     }
 
     static bool jpegDims(const uint8_t* d, size_t n, int64_t& w, int64_t& h) {
