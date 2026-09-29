@@ -213,12 +213,19 @@ MetaFS is not one). But git is a *disaster* for 500 MB binaries, and
 `git lfs` is pointer bookkeeping with no queries. MetaFS doesn't compete; it
 takes everything git cannot hold, and answers questions git never could.
 
-**Gaps for this persona**: no item-level version history browser — `version`
-bumps on identical content [now], but there's no first-class "give me the
-previous version" chain [gap]; no HTTP `PUT`/content upload (web `files`
-route returns 501, REST is read-only) [now-gap]; no trigger hooks
-("re-index on dataset update") [spec]; no `mtime`-preserving recursive sync
-(a `metafs-rsync`) [gap].
+**Gaps for this persona**: ~~no item-level version history browser —
+`version` bumps on identical content, but there's no first-class "give me
+the previous version" chain [gap]; no HTTP `PUT`/content upload (web
+`files` route returns 501, REST is read-only) [now-gap]; no trigger
+hooks ("re-index on dataset update") [spec]; no `mtime`-preserving
+recursive sync (a `metafs-rsync`) [gap].~~ **fixed**: version chains are
+browsable end-to-end (`mfs versions <uid>`, RPC `item.versions` — head,
+prior/next links, cycle-safe [now]); the web layer accepts `PUT`/`POST`
+content uploads incl. resumable `Content-Range` chunks [now]; trigger
+hooks landed (`mfs trigger`, RPC `trigger.*` [now]); delta sync landed:
+`mfs sync -r <dir> [--delete]` skips unchanged files (size+mtime),
+re-uploads modified ones (version chain) and optionally mirrors source
+deletions (subtrees to trash, recoverable) [now].
 
 ## Persona 5 — The CAD/Media Designer ("Assemblies, renders, sources")
 

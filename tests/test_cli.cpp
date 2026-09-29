@@ -175,6 +175,80 @@ TEST(cli_recursive_get_exports_tree_with_mtime) {
     CHECK(f.run({"put", "-r", src + "/readme.md"}) != 0);
 }
 
+TEST(cli_sync_delta_skips_unchanged_files) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/a.txt", "alpha");
+    writeFile(src + "/b.txt", "bravo");
+    setMtime(src + "/a.txt", 1000000000);
+    setMtime(src + "/b.txt", 1000000100);
+    CHECK_EQ(f.run({"put", "-r", src}), 0);
+    // re-sync with no changes: everything skipped, nothing re-uploaded
+    CHECK_EQ(f.run({"sync", "-r", src}), 0);
+    Json root = f.api->itemList("v", "0");
+    CHECK_EQ(root.size(), size_t(2));
+    // modify b.txt: only b.txt is re-uploaded (version bumps)
+    writeFile(src + "/b.txt", "bravo v2");
+    setMtime(src + "/b.txt", 1000000200);
+    CHECK_EQ(f.run({"sync", "-r", src}), 0);
+    root = f.api->itemList("v", "0");
+    for (const auto& it : root.array()) {
+        if (it.get("name").asString() == "b.txt") {
+            Json meta = f.api->itemMeta("v", it.get("uid").asString());
+            CHECK_EQ(meta.get("version").asInt(1), 2);
+            CHECK_EQ(meta.get("size").asInt(0), 8);
+            CHECK_EQ(meta.get("mtime").asInt(0), 1000000200);
+        }
+        if (it.get("name").asString() == "a.txt") {
+            Json meta = f.api->itemMeta("v", it.get("uid").asString());
+            CHECK_EQ(meta.get("version").asInt(1), 1);
+        }
+    }
+    // sync without -r prints usage and fails
+    CHECK(f.run({"sync", src}) != 0);
+}
+
+TEST(cli_sync_delete_mirrors_source) {
+    Fixture f;
+    std::string src = mkTempDir();
+    ::mkdir((src + "/keep").c_str(), 0755);
+    ::mkdir((src + "/drop").c_str(), 0755);
+    writeFile(src + "/keep/x.txt", "x");
+    writeFile(src + "/drop/y.txt", "y");
+    CHECK_EQ(f.run({"put", "-r", src}), 0);
+    // remove drop/ from the source, sync with --delete
+    ::unlink((src + "/drop/y.txt").c_str());
+    ::rmdir((src + "/drop").c_str());
+    CHECK_EQ(f.run({"sync", "-r", src, "--delete"}), 0);
+    Json root = f.api->itemList("v", "0");
+    bool hasKeep = false;
+    int folders = 0;
+    for (const auto& it : root.array()) {
+        if (it.get("name").asString() == "keep") hasKeep = true;
+        if (it.get("type").asString() == "folder") ++folders;
+    }
+    CHECK(hasKeep);
+    CHECK_EQ(folders, 1);
+    // deleted items are recoverable from trash
+    Json trash = f.api->itemTrash("v");
+    bool sawDrop = false;
+    for (const auto& t : trash.array())
+        if (t.get("name").asString() == "drop") sawDrop = true;
+    CHECK(sawDrop);
+    // without --delete the remote copy would survive
+    std::string src2 = mkTempDir();
+    writeFile(src2 + "/only.txt", "one");
+    CHECK_EQ(f.run({"put", "-r", src2, "--parent", "0"}), 0);
+    ::unlink((src2 + "/only.txt").c_str());
+    CHECK_EQ(f.run({"sync", "-r", src2}), 0);
+    Json root2 = f.api->itemList("v", "0");
+    for (const auto& it : root2.array())
+        if (it.get("name").asString() == "keep") {
+            CHECK_EQ(f.api->itemList("v", it.get("uid").asString()).size(),
+                     size_t(1));
+        }
+}
+
 TEST(cli_find_all_searches_every_volume) {
     Fixture f;
     // a second volume for the fan-out
