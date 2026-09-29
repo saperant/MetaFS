@@ -496,6 +496,12 @@ four personas at once.
    the shard tree; S3 reports the gap explicitly rather than lying with an
    empty listing. Surfaced on the whole API surface (`fsck` passes list).
 
+8d. **Multi-volume find** [now] — `mfs find --all <terms>` fans a query
+   out across every volume (metadata terms, fts: terms, and the bare-term
+   fallback each run per volume) and annotates every hit with its
+   `volume`, so the hoarder with three archive volumes can finally answer
+   "where *is* that file?" in one command.
+
 9. **Aggregation pipeline** (`$group`/`$sum`/`$avg`) [spec] — "papers per
    topic", "GB per MIME" as one query instead of client-side loops.
 10. **Group/ACL + volume-sharing grants** [spec, security plan §8] —
