@@ -1,5 +1,6 @@
 #include "accessapi/LocalAccessApi.hpp"
 
+#include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
 #include "adapters/triggers/CommandTriggers.hpp"
@@ -62,6 +63,10 @@ LocalAccessApi::LocalAccessApi(Options opts) {
                                                    "/extractors.json"))
         extraction->registerExtractor(ex);
     access_->setExtractionService(extraction);
+    // Full-text beyond plain text (personas P2 12): admin-configured
+    // external text command (METAFS_TEXT_CMD) for PDFs / OCR.
+    if (auto tp = extract::textProviderFromEnv())
+        access_->setTextProvider(tp);
     // Thumbnails (spec handbook 9, `thumb.*`): built-in image handler,
     // generated on every image write and lazily on first request.
     auto thumbs = std::make_shared<ThumbService>(
