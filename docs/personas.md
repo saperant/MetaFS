@@ -529,8 +529,17 @@ four personas at once.
     `~` gets time-proportional margins, relative dates resolve to
     points, and `meta --otime=1848` stores the 1848-07-02 timestamp
     [now].
-12. **FTS beyond plain text** — needs 1; include OCR for scanned tax PDFs
-    (the family persona's documents are scans, not digital text) [gap].
+12. **FTS beyond plain text** [now, via pluggable provider] — OCR for
+    scanned tax PDFs (the family persona's documents are scans, not
+    digital text) plugs in without a hard dependency: a new TextProvider
+    port feeds the full-text index for non-text MIMEs, and the
+    admin-configured `METAFS_TEXT_CMD` ("application/pdf:pdftotext %f -",
+    or an OCR wrapper for image/*) runs the external tool per item on
+    write and re-index (stdout = text; empty output = not indexed).
+    Non-text items stay unindexed until a provider is configured, so
+    nothing changes for existing setups. True built-in OCR (#15's cloud
+    services aside) would still need a tesseract-class dependency —
+    deliberately out of scope here.
 13. **Index coverage/perf** [now] — per-key metadata indexes via the
     architecture plan's backend support: `mfs volume index <vol> <key>`
     (plus `unindex`, `indexes`) creates a `json_extract` expression index

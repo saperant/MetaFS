@@ -11,6 +11,7 @@
 #include "core/usecases/AuthService.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
 #include "core/usecases/ExtractionService.hpp"
+#include "adapters/extractors/CommandTextProvider.hpp"
 #include "core/usecases/ThumbService.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/opensslcrypto/OpenSslCrypto.hpp"
@@ -71,6 +72,8 @@ int main(int argc, char** argv) {
                  root + "/extractors.json"))
             extraction->registerExtractor(ex);
         access->setExtractionService(extraction);
+        if (auto tp = metafs::extract::textProviderFromEnv())
+            access->setTextProvider(tp);
         auto thumbs = std::make_shared<metafs::ThumbService>(
             sqlite, storage, metafs::thumb::makeBuiltInThumbGenerator());
         access->setThumbService(thumbs);

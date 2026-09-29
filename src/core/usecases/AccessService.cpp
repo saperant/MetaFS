@@ -1648,10 +1648,33 @@ Json AccessService::statfs(const AuthContext& ctx, const std::string& vol) {
     return out;
 }
 // ---- internal -----------------------------------------------------------
+void AccessService::setTextProvider(
+    std::shared_ptr<extract::TextProvider> tp) {
+    textProvider_ = std::move(tp);
+}
+
 void AccessService::indexItemText(const std::string& vol, const Item& item) {
     if (item.isFolder() || item.deleted()) return;
     if (!textMime(item.mime())) {
-        fts_->remove(vol, item.uid());
+        // Text provider (personas P2 12): non-text content may still
+        // yield text (PDF, OCR of scans, ...) through an admin-configured
+        // external command.
+        if (!textProvider_ || !textProvider_->applies(item.mime())) {
+            fts_->remove(vol, item.uid());
+            return;
+        }
+        std::vector<uint8_t> data = storage_->readAll(vol, item.hash());
+        if (data.empty()) {
+            fts_->remove(vol, item.uid());
+            return;
+        }
+        std::string text = textProvider_->text(
+            data.data(), data.size(), item.mime());
+        if (text.empty()) {
+            fts_->remove(vol, item.uid());
+            return;
+        }
+        fts_->index(vol, item.uid(), tokenize(text));
         return;
     }
     std::vector<uint8_t> data = storage_->readAll(vol, item.hash());
