@@ -384,8 +384,9 @@ four personas at once.
    ID3v2, heuristic PDF page count) run automatically on every write,
    external command plugins load from `extractors.json` (e.g. exiftool
    for full EXIF), and `mfs extract <uid>|--all` re-runs them on demand
-   [now]. Still missing: EXIF date/orientation in the built-in image
-   handler, video, and OCR [gap].
+   [now]. EXIF capture date and orientation are now extracted by the
+   built-in JPEG handler (`image.mtime` per spec quickreference,
+   `image.orientation`) [now]. Still missing: video, and OCR [gap].
 2. **Web content streaming + write/upload routes** — ~~the web layer is
    read-only today~~ **landed**: `GET /{volume}/files/{uid}` streams
    content binary-safe with the item's MIME type and single/suffix
