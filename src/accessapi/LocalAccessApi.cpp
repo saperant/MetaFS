@@ -129,6 +129,15 @@ bool LocalAccessApi::volumeGrantRevoke(const std::string& name,
 Json LocalAccessApi::volumeGrants(const std::string& name) {
     return access_->volumeGrants(ambientContext(), name);
 }
+Json LocalAccessApi::volumeIndexAdd(const std::string& vol, const std::string& key) {
+    return access_->volumeIndexAdd(ambientContext(), vol, key);
+}
+Json LocalAccessApi::volumeIndexDrop(const std::string& vol, const std::string& key) {
+    return access_->volumeIndexDrop(ambientContext(), vol, key);
+}
+Json LocalAccessApi::volumeIndexList(const std::string& vol) {
+    return access_->volumeIndexList(ambientContext(), vol);
+}
 
 // ---- items ----
 

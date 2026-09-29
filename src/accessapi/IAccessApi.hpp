@@ -30,6 +30,12 @@ public:
     virtual bool volumeGrantRevoke(const std::string& name,
                                    const std::string& username) = 0;
     virtual Json volumeGrants(const std::string& name) = 0;
+    // ---- per-key metadata indexes (personas P2 13) ----
+    virtual Json volumeIndexAdd(const std::string& vol,
+                                const std::string& key) = 0;
+    virtual Json volumeIndexDrop(const std::string& vol,
+                                 const std::string& key) = 0;
+    virtual Json volumeIndexList(const std::string& vol) = 0;
 
     // ---- items ----
     virtual Json itemPut(const std::string& vol, const std::string& name,

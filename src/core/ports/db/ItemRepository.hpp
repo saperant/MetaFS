@@ -48,6 +48,23 @@ public:
     virtual std::map<std::string, bool> volumeGrants(const std::string& vol) = 0;
     // The grant for one user: 0 = none, 1 = read, 2 = read+write.
     virtual int volumeGrant(const std::string& vol, int64_t userId) = 0;
+
+    // ---- per-key metadata indexes (personas P2 13) ----
+    // Create an index on a metadata key (dot paths allowed). Index names
+    // are scoped per volume: idx_<vol>_<sanitized key>. Returns the index
+    // name. Implementations without index support throw.
+    virtual std::string createIndex(const std::string& vol,
+                                    const std::string& key) = 0;
+    // Drop an index created by createIndex. Returns false if absent.
+    virtual bool dropIndex(const std::string& vol,
+                           const std::string& key) = 0;
+    // Keys indexed for a volume (the metadata keys, not index names).
+    virtual std::vector<std::string> listIndexes(const std::string& vol) = 0;
+    // Fast path for single-key equality lookups. Returns nullopt when the
+    // adapter has no index for the key (caller falls back to a scan).
+    virtual std::optional<std::vector<Item>> itemsByKey(
+        const std::string& vol, const std::string& key,
+        const std::string& value) = 0;
 };
 
 } // namespace metafs::db

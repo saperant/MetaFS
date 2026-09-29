@@ -142,6 +142,14 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
             args.get("username").asString()));
     if (method == "volume.grants")
         return access_->volumeGrants(ctx, args.get("name").asString());
+    if (method == "volume.indexAdd")
+        return access_->volumeIndexAdd(ctx, args.get("name").asString(),
+                                       args.get("key").asString());
+    if (method == "volume.indexDrop")
+        return access_->volumeIndexDrop(ctx, args.get("name").asString(),
+                                        args.get("key").asString());
+    if (method == "volume.indexList")
+        return access_->volumeIndexList(ctx, args.get("name").asString());
 
     std::string vol = args.get("vol").asString();
     if (method == "item.putData") {

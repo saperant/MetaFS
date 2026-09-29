@@ -187,6 +187,16 @@ bool PostgresDatabase::dropVolume(const std::string& vol) {
     exec(("DELETE FROM items WHERE vol = '" + escaped_vol + "'").c_str());
     exec(("DELETE FROM fts WHERE vol = '" + escaped_vol + "'").c_str());
     exec(("DELETE FROM volume_grants WHERE vol = '" + escaped_vol + "'").c_str());
+    {
+        std::string sql = "SELECT indexname FROM pg_indexes WHERE "
+                          "indexname LIKE 'idx_" + escaped_vol + "_%'";
+        PgResult res(conn_, sql.c_str());
+        check(conn_, res.get(), "dropVolume indexes");
+        for (int i = 0; i < PQntuples(res.get()); ++i)
+            exec(("DROP INDEX IF EXISTS " +
+                  escape_sql(get_text(res.get(), i, 0)))
+                     .c_str());
+    }
     exec(("DELETE FROM volumes WHERE name = '" + escaped_vol + "'").c_str());
     
     return true;
@@ -420,6 +430,99 @@ int PostgresDatabase::volumeGrant(const std::string& vol, int64_t userId) {
     check(conn_, res.get(), "volumeGrant");
     if (PQntuples(res.get()) == 0) return 0;
     return get_bool(res.get(), 0, 0) ? 2 : 1;
+}
+
+// ---- per-key metadata indexes (personas P2 13) --------------------------
+
+static bool validIndexKey(const std::string& key) {
+    if (key.empty() || key.size() > 128) return false;
+    for (char c : key) {
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '.';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static std::string pgIndexName(const std::string& vol,
+                               const std::string& key) {
+    std::string k;
+    for (char c : key) k += (c == '.') ? '_' : c;
+    return "idx_" + vol + "_" + k;
+}
+
+std::string PostgresDatabase::createIndex(const std::string& vol,
+                                          const std::string& key) {
+    if (!validIndexKey(key))
+        throw Error(Errc::Invalid, "invalid index key: " + key);
+    std::string name = pgIndexName(vol, key);
+    std::string sql =
+        "CREATE INDEX IF NOT EXISTS " + name +
+        " ON items ((meta::json->>'" + key + "')) WHERE vol = '" +
+        escape_sql(vol) + "' AND deleted = 0";
+    exec(sql.c_str());
+    return name;
+}
+
+bool PostgresDatabase::dropIndex(const std::string& vol,
+                                 const std::string& key) {
+    if (!validIndexKey(key)) return false;
+    std::string name = pgIndexName(vol, key);
+    std::string sql = "SELECT 1 FROM pg_indexes WHERE indexname = '" +
+                      escape_sql(name) + "'";
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        PgResult res(conn_, sql.c_str());
+        check(conn_, res.get(), "dropIndex");
+        if (PQntuples(res.get()) == 0) return false;
+    }
+    exec(("DROP INDEX " + name).c_str());
+    return true;
+}
+
+std::vector<std::string> PostgresDatabase::listIndexes(
+    const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string prefix = "idx_" + vol + "_";
+    std::string sql = "SELECT indexname FROM pg_indexes WHERE indexname " "LIKE '" +
+                      escape_sql(prefix) + "%'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "listIndexes");
+    std::vector<std::string> out;
+    for (int i = 0; i < PQntuples(res.get()); ++i)
+        out.push_back(get_text(res.get(), i, 0));
+    return out;
+}
+
+std::optional<std::vector<Item>> PostgresDatabase::itemsByKey(
+    const std::string& vol, const std::string& key,
+    const std::string& value) {
+    if (!validIndexKey(key)) return std::nullopt;
+    std::lock_guard<std::mutex> lock(mu_);
+    {
+        std::string name = pgIndexName(vol, key);
+        std::string sql = "SELECT 1 FROM pg_indexes WHERE indexname = '" +
+                          escape_sql(name) + "'";
+        PgResult res(conn_, sql.c_str());
+        check(conn_, res.get(), "itemsByKey");
+        if (PQntuples(res.get()) == 0) return std::nullopt;
+    }
+    std::string sql =
+        "SELECT uid, meta, deleted FROM items WHERE vol = '" +
+        escape_sql(vol) + "' AND deleted = 0 AND meta::json->>'" + key +
+        "' = '" + escape_sql(value) + "'";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "itemsByKey");
+    std::vector<Item> out;
+    for (int i = 0; i < PQntuples(res.get()); ++i) {
+        Json meta;
+        if (!Json::parse(get_text(res.get(), i, 1), meta)) continue;
+        Item item(meta);
+        item.setUid(get_text(res.get(), i, 0));
+        item.setDeleted(get_int64(res.get(), i, 2) != 0);
+        out.push_back(std::move(item));
+    }
+    return out;
 }
 
 // ============================================================================

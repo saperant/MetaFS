@@ -121,6 +121,15 @@ bool PgAccessApi::volumeGrantRevoke(const std::string& name,
 Json PgAccessApi::volumeGrants(const std::string& name) {
     return access_->volumeGrants(ambientContext(), name);
 }
+Json PgAccessApi::volumeIndexAdd(const std::string& vol, const std::string& key) {
+    return access_->volumeIndexAdd(ambientContext(), vol, key);
+}
+Json PgAccessApi::volumeIndexDrop(const std::string& vol, const std::string& key) {
+    return access_->volumeIndexDrop(ambientContext(), vol, key);
+}
+Json PgAccessApi::volumeIndexList(const std::string& vol) {
+    return access_->volumeIndexList(ambientContext(), vol);
+}
 
 // ---- items ----
 

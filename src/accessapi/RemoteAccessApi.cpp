@@ -185,6 +185,25 @@ Json RemoteAccessApi::volumeGrants(const std::string& name) {
     args.set("name", name);
     return callChecked("volume.grants", args);
 }
+Json RemoteAccessApi::volumeIndexAdd(const std::string& vol,
+                                     const std::string& key) {
+    Json args = Json::makeObject();
+    args.set("name", vol);
+    args.set("key", key);
+    return callChecked("volume.indexAdd", args);
+}
+Json RemoteAccessApi::volumeIndexDrop(const std::string& vol,
+                                      const std::string& key) {
+    Json args = Json::makeObject();
+    args.set("name", vol);
+    args.set("key", key);
+    return callChecked("volume.indexDrop", args);
+}
+Json RemoteAccessApi::volumeIndexList(const std::string& vol) {
+    Json args = Json::makeObject();
+    args.set("name", vol);
+    return callChecked("volume.indexList", args);
+}
 
 // ---- items ----
 
