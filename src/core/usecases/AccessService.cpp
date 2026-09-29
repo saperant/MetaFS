@@ -1034,10 +1034,22 @@ Json AccessService::fsck(const AuthContext& ctx, const std::string& vol,
     bool doData = passes.empty() || passes.count("data");
     bool doMetadata = passes.empty() || passes.count("metadata");
     bool doHash = passes.empty() || passes.count("hash");
+    bool doOrphan = passes.empty() || passes.count("orphan");
     Json report = Json::makeObject();
     report.set("volume", vol);
     int64_t errors = 0;
     auto all = items_->allItems(vol, true);
+    std::set<std::string> referenced;
+    if (doOrphan) {
+        // Every object the metadata still points at: item content (live
+        // and trashed items stay addressable until purged) and thumbnails.
+        for (const auto& item : all) {
+            if (!item.hash().empty()) referenced.insert(item.hash());
+            std::string thumb =
+                item.meta().getPath("thumb.hash").asString("");
+            if (!thumb.empty()) referenced.insert(thumb);
+        }
+    }
     for (const auto& item : all) {
         if (item.isFolder()) continue;
         if (doData) {
@@ -1081,6 +1093,23 @@ Json AccessService::fsck(const AuthContext& ctx, const std::string& vol,
             if (item.name().empty()) {
                 ++errors;
             }
+        }
+    }
+    if (doOrphan) {
+        for (const auto& hash : storage_->list(vol)) {
+            if (referenced.count(hash)) continue;
+            Json e = Json::makeObject();
+            e.set("pass", "orphan");
+            e.set("uid", hash);
+            e.set("error", "content object without metadata reference");
+            if (report.contains("errors"))
+                report.get("errors").push(e);
+            else {
+                Json arr = Json::makeArray();
+                arr.push(e);
+                report.set("errors", arr);
+            }
+            ++errors;
         }
     }
     report.set("error_count", static_cast<double>(errors));

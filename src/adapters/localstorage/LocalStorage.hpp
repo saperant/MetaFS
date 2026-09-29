@@ -20,6 +20,7 @@ public:
                                        const std::string& hash) override;
     bool exists(const std::string& vol, const std::string& hash) override;
     bool remove(const std::string& vol, const std::string& hash) override;
+    std::vector<std::string> list(const std::string& vol) override;
 
     const std::string& root() const { return root_; }
 

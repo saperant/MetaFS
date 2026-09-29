@@ -33,6 +33,9 @@ public:
 
     virtual bool exists(const std::string& vol, const std::string& hash) = 0;
     virtual bool remove(const std::string& vol, const std::string& hash) = 0;
+    // All stored content objects of a volume (hex hashes). Used by the
+    // fsck orphan pass. Throws when the backend cannot enumerate.
+    virtual std::vector<std::string> list(const std::string& vol) = 0;
 
     // Convenience: read the whole object.
     virtual std::vector<uint8_t> readAll(const std::string& vol,

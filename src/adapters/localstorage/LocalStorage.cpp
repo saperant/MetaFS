@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -107,6 +108,43 @@ bool LocalStorage::exists(const std::string& vol, const std::string& hash) {
 
 bool LocalStorage::remove(const std::string& vol, const std::string& hash) {
     return ::unlink(objectPath(vol, hash).c_str()) == 0;
+}
+
+std::vector<std::string> LocalStorage::list(const std::string& vol) {
+    // Walk root/<vol>/data/<h0h1>/<h2h3>/<hash>; only well-formed hex names
+    // are content objects (`.tmp.*` partial writes are skipped).
+    std::vector<std::string> out;
+    std::string data = root_ + "/" + vol + "/data";
+    DIR* level1 = ::opendir(data.c_str());
+    if (!level1) return out;
+    while (dirent* d1 = ::readdir(level1)) {
+        std::string n1 = d1->d_name;
+        if (n1.size() != 2) continue;
+        DIR* level2 = ::opendir((data + "/" + n1).c_str());
+        if (!level2) continue;
+        while (dirent* d2 = ::readdir(level2)) {
+            std::string n2 = d2->d_name;
+            if (n2.size() != 2) continue;
+            DIR* level3 = ::opendir((data + "/" + n1 + "/" + n2).c_str());
+            if (!level3) continue;
+            while (dirent* d3 = ::readdir(level3)) {
+                std::string hash = d3->d_name;
+                if (hash.size() != 64) continue;
+                bool hex = true;
+                for (char c : hash)
+                    if (!((c >= '0' && c <= '9') ||
+                          (c >= 'a' && c <= 'f'))) {
+                        hex = false;
+                        break;
+                    }
+                if (hex) out.push_back(hash);
+            }
+            ::closedir(level3);
+        }
+        ::closedir(level2);
+    }
+    ::closedir(level1);
+    return out;
 }
 
 } // namespace metafs::storage
