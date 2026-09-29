@@ -219,6 +219,38 @@ TEST(thumb_service_generates_and_scales) {
     CHECK_EQ(small.getPath("thumb.height").asInt(0), 4);
 }
 
+TEST(thumb_pad_to_square) {
+    Fixture f;
+    f.thumbs->setPadToSquare(true);
+    std::vector<uint8_t> png = makePng(40, 20);
+    Json meta = f.put("photo.png", png, "image/png");
+    // aspect-fit 16x8, then centered on a 16x16 transparent canvas
+    CHECK_EQ(meta.getPath("thumb.width").asInt(0), 16);
+    CHECK_EQ(meta.getPath("thumb.height").asInt(0), 16);
+    std::vector<uint8_t> thumbData = f.storage->readAll(
+        "v", meta.getPath("thumb.hash").asString());
+    auto gen = thumb::makeBuiltInThumbGenerator();
+    thumb::Image img;
+    CHECK(gen->decode(thumbData.data(), thumbData.size(), "image/png", img));
+    CHECK_EQ(img.width, 16);
+    CHECK_EQ(img.height, 16);
+    // content rows: top-left pixel matches source (offset y = (16-8)/2 = 4)
+    std::vector<uint8_t> orig = png;
+    thumb::Image origImg;
+    CHECK(gen->decode(orig.data(), orig.size(), "image/png", origImg));
+    size_t contentStart = (4 * 16 + 0) * 4;
+    CHECK_EQ(img.rgba[contentStart], origImg.rgba[0]);
+    // padding rows above the content are transparent
+    size_t padStart = (0 * 16 + 0) * 4;
+    CHECK_EQ(img.rgba[padStart + 3], 0);
+    CHECK_EQ(img.rgba[padStart], 0);
+
+    // square sources stay unchanged in size
+    Json sq = f.put("square.png", makePng(10, 10), "image/png");
+    CHECK_EQ(sq.getPath("thumb.width").asInt(0), 10);
+    CHECK_EQ(sq.getPath("thumb.height").asInt(0), 10);
+}
+
 TEST(thumb_lazy_generation_and_item_thumb) {
     Fixture f;
     std::vector<uint8_t> png = makePng(40, 20);

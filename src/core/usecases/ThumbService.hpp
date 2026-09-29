@@ -33,6 +33,10 @@ public:
 
     void setMaxDim(int dim) { maxDim_ = dim; }
     int maxDim() const { return maxDim_; }
+    // Pad-to-square mode: thumbnails are centered on a square canvas so
+    // gallery grids line up (personas P3). Off by default.
+    void setPadToSquare(bool pad) { padToSquare_ = pad; }
+    bool padToSquare() const { return padToSquare_; }
 
     // Generate (or re-generate) the thumbnail for the item and store it as a
     // content object, updating the item's thumb.* metadata. Returns false for
@@ -56,6 +60,7 @@ private:
     std::shared_ptr<storage::Storage> storage_;
     std::shared_ptr<thumb::ThumbGenerator> generator_;
     int maxDim_ = 256;
+    bool padToSquare_ = false;
 };
 
 }  // namespace metafs

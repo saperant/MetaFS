@@ -16,6 +16,7 @@
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cerrno>
 #include <fstream>
 #include <sys/stat.h>
@@ -77,6 +78,9 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     // generated on every image write and lazily on first request.
     auto thumbs = std::make_shared<ThumbService>(
         items_, storage_, thumb::makeBuiltInThumbGenerator());
+    const char* square = std::getenv("METAFS_THUMB_SQUARE");
+    if (square && *square && *square != '0')
+        thumbs->setPadToSquare(true);
     access_->setThumbService(thumbs);
     // Location lookup (spec quickreference "Location/GPS"): a cities500
     // dump at <root>/cities500.txt when present, built-in fallback cities
