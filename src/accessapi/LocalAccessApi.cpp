@@ -1,5 +1,6 @@
 #include "accessapi/LocalAccessApi.hpp"
 
+#include "adapters/extractors/CommandSemanticsProvider.hpp"
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
@@ -67,6 +68,8 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     // external text command (METAFS_TEXT_CMD) for PDFs / OCR.
     if (auto tp = extract::textProviderFromEnv())
         access_->setTextProvider(tp);
+    if (auto sp = extract::semanticsProviderFromEnv())
+        access_->setSemanticsProvider(sp);
     // Thumbnails (spec handbook 9, `thumb.*`): built-in image handler,
     // generated on every image write and lazily on first request.
     auto thumbs = std::make_shared<ThumbService>(
@@ -252,6 +255,11 @@ Json LocalAccessApi::itemHistogram(const std::string& vol,
     return access_->itemHistogram(ambientContext(), vol, key, rangeStart,
                                    rangeEnd, buckets);
 }
+Json LocalAccessApi::itemAnalyze(const std::string& vol,
+                                 const std::string& uid) {
+    return access_->itemAnalyze(ambientContext(), vol, uid);
+}
+
 Json LocalAccessApi::itemAggregate(const std::string& vol, const Json& pipeline) {
     return access_->itemAggregate(ambientContext(), vol, pipeline);
 }

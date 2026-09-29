@@ -73,7 +73,8 @@ metafs_warnings(metafs_cli)
 # Metadata extractors (built-in handlers + external command plugins)
 add_library(metafs_extractors
   adapters/extractors/BuiltInExtractors.cpp
-  adapters/extractors/CommandTextProvider.cpp)
+  adapters/extractors/CommandTextProvider.cpp
+  adapters/extractors/CommandSemanticsProvider.cpp)
 target_include_directories(metafs_extractors PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_extractors PUBLIC metafs_core)
 metafs_warnings(metafs_extractors)

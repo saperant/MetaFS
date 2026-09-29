@@ -1654,6 +1654,37 @@ void AccessService::setTextProvider(
     textProvider_ = std::move(tp);
 }
 
+void AccessService::setSemanticsProvider(
+    std::shared_ptr<extract::SemanticsProvider> sp) {
+    semanticsProvider_ = std::move(sp);
+}
+
+Json AccessService::itemAnalyze(const AuthContext& ctx,
+                                const std::string& vol,
+                                const std::string& uid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, vol, item);
+    if (item.isFolder() || item.deleted())
+        throw Error(Errc::Invalid, "folders cannot be analyzed");
+    if (!semanticsProvider_ || !semanticsProvider_->applies(item.mime()))
+        throw Error(Errc::Invalid,
+                    "no semantics provider for " + item.mime());
+    std::vector<uint8_t> data = storage_->readAll(vol, item.hash());
+    Json result = semanticsProvider_->analyze(data.data(), data.size(),
+                                              item.mime());
+    if (!result.isObject() || result.object().empty())
+        throw Error(Errc::Invalid, "analysis produced no semantics");
+    Json patch = Json::makeObject();
+    Json sem = Json::makeObject();
+    Json existing = item.meta().get("semantics");
+    if (existing.isObject()) sem = existing;
+    for (const auto& kv : result.object())
+        sem.set(kv.first, kv.second);
+    patch.set("semantics", sem);
+    return itemMetaSet(ctx, vol, uid, patch, {});
+}
+
 void AccessService::indexItemText(const std::string& vol, const Item& item) {
     if (item.isFolder() || item.deleted()) return;
     if (!textMime(item.mime())) {

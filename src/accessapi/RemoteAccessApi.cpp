@@ -412,6 +412,14 @@ Json RemoteAccessApi::itemAggregate(const std::string& vol,
     return callChecked("item.aggregate", args);
 }
 
+Json RemoteAccessApi::itemAnalyze(const std::string& vol,
+                                  const std::string& uid) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    return callChecked("item.analyze", args);
+}
+
 Json RemoteAccessApi::itemRename(const std::string& vol, const std::string& uid,
                                  const std::string& newName) {
     Json args = Json::makeObject();

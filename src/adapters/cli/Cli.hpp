@@ -44,6 +44,7 @@ private:
                                                   const std::string& parent);
     int cmdHist(int argc, char** argv);
     int cmdAgg(int argc, char** argv);
+    int cmdAnalyze(int argc, char** argv);
     int cmdSearch(int argc, char** argv);
     int cmdLogin(int argc, char** argv);
     int cmdUsers(int argc, char** argv);
