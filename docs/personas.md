@@ -126,7 +126,9 @@ tags or course metadata [now].
 **Gaps for this persona**: PDF text extraction isn't implemented, so `fts`
 won't hit lecture PDFs until the PDF handler lands [spec]; no saved
 searches/smart folders ("my week-6 view") [gap]. Thumbnails exist for
-images [now] but not for slide decks / PDF page previews [gap].
+images [now] and, via the poster provider
+(`METAFS_POSTER_CMD='application/pdf:pdftoppm -png -f 1 -l 1 -singlefile %f -'`),
+for slide decks / PDF page previews [now].
 
 ## Persona 3 — The Researcher ("Papers, data, code, lab notebooks")
 
