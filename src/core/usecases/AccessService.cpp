@@ -1685,6 +1685,35 @@ Json AccessService::itemAnalyze(const AuthContext& ctx,
     return itemMetaSet(ctx, vol, uid, patch, {});
 }
 
+void AccessService::setCitationProvider(
+    std::shared_ptr<extract::CitationProvider> cp) {
+    citationProvider_ = std::move(cp);
+}
+
+Json AccessService::itemCite(const AuthContext& ctx,
+                             const std::string& vol,
+                             const std::string& uid,
+                             const std::string& identifier) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, vol, item);
+    if (identifier.empty())
+        throw Error(Errc::Invalid, "empty identifier");
+    if (!citationProvider_)
+        throw Error(Errc::Invalid, "no citation provider configured");
+    Json result = citationProvider_->resolve(identifier);
+    if (!result.isObject() || result.object().empty())
+        throw Error(Errc::NoEntry, "identifier not resolved: " + identifier);
+    Json patch = Json::makeObject();
+    Json cite = Json::makeObject();
+    Json existing = item.meta().get("citation");
+    if (existing.isObject()) cite = existing;
+    for (const auto& kv : result.object())
+        cite.set(kv.first, kv.second);
+    patch.set("citation", cite);
+    return itemMetaSet(ctx, vol, uid, patch, {});
+}
+
 void AccessService::indexItemText(const std::string& vol, const Item& item) {
     if (item.isFolder() || item.deleted()) return;
     if (!textMime(item.mime())) {
