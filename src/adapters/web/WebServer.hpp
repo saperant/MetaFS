@@ -56,6 +56,7 @@ public:
 
 private:
     int routeVolumes(std::string& out);
+    int routeUi(std::string& out, std::string& contentType);
     int routeDatasets(const std::string& vol, std::string& out);
     int routeItems(const std::string& vol, const std::string& query,
                    std::string& out);
