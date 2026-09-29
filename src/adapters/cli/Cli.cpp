@@ -140,6 +140,8 @@ void Cli::usage() {
            "<command> [args]\n\n"
            "commands:\n"
            "  volume create|list|drop|info <name>   manage volumes (metafs)\n"
+           "  volume grant|revoke <name> <user> [--rw] sharing grants\n"
+           "  volume grants <name>                  list sharing grants\n"
            "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
            "  find <term|key:term>... [-l|-j] [--all] search, terms ANDed (mfind);\n"
            "    --all searches every volume\n"
@@ -311,6 +313,45 @@ int Cli::cmdVolume(int argc, char** argv) {
         }
         Json info = api_->volumeInfo(args[0]);
         std::cout << info.dumpPretty();
+        return 0;
+    }
+    if (sub == "grant") {
+        if (args.size() < 2) {
+            std::cerr << "volume grant <name> <user> [--rw]\n";
+            return 1;
+        }
+        bool readWrite = hasFlag(args, "--rw");
+        Json g = api_->volumeGrantAdd(args[0], args[1], readWrite);
+        std::cout << "granted " << (readWrite ? "read-write" : "read")
+                  << " on <" << g.get("volume").asString() << "> to "
+                  << g.get("user").asString() << "\n";
+        return 0;
+    }
+    if (sub == "revoke") {
+        if (args.size() < 2) {
+            std::cerr << "volume revoke <name> <user>\n";
+            return 1;
+        }
+        bool ok = api_->volumeGrantRevoke(args[0], args[1]);
+        if (!ok) {
+            std::cerr << "no grant for " << args[1] << " on <" << args[0]
+                      << ">\n";
+            return 1;
+        }
+        std::cout << "revoked <" << args[0] << "> from " << args[1] << "\n";
+        return 0;
+    }
+    if (sub == "grants") {
+        if (args.empty()) {
+            std::cerr << "volume grants <name>\n";
+            return 1;
+        }
+        Json grants = api_->volumeGrants(args[0]);
+        for (const auto& g : grants.array())
+            std::cout << g.get("user").asString() << " "
+                      << (g.get("read_write").asBool(false) ? "read-write"
+                                                            : "read")
+                      << "\n";
         return 0;
     }
     usage();

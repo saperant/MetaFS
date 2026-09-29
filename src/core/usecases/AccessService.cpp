@@ -73,7 +73,7 @@ Json AccessService::archiveCreate(const AuthContext& ctx,
     requireVolume(vol);
     for (const auto& uid : uids) {
         Item item = loadItem(vol, uid);
-        checkRead(ctx, item);
+        checkRead(ctx, vol, item);
     }
     if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
     Json report = archive_->create(vol, path, uids, verbose);
@@ -96,7 +96,7 @@ Json AccessService::archiveAdd(const AuthContext& ctx,
     requireVolume(vol);
     for (const auto& uid : uids) {
         Item item = loadItem(vol, uid);
-        checkRead(ctx, item);
+        checkRead(ctx, vol, item);
     }
     if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
     return archive_->add(vol, path, uids, verbose);
@@ -117,7 +117,7 @@ Json AccessService::archiveExtract(const AuthContext& ctx,
         Item parent = loadItem(vol, parentUid);
         if (!parent.isFolder())
             throw Error(Errc::Invalid, "parent is not a folder");
-        checkWrite(ctx, parent);
+        checkWrite(ctx, vol, parent);
     }
     if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
     Json report = archive_->extract(vol, path, parentUid);
@@ -161,7 +161,7 @@ Json AccessService::itemTrigger(const AuthContext& ctx,
     if (uid.empty())
         return triggers_->fireManual(vol, handler, event, nullptr);
     Item item = loadItem(vol, uid);
-    checkRead(ctx, item);
+    checkRead(ctx, vol, item);
     return triggers_->fireManual(vol, handler, event, &item);
 }
 
@@ -200,7 +200,7 @@ bool AccessService::itemThumb(
     const std::function<void(const uint8_t*, int64_t)>& sink) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkRead(ctx, item);
+    checkRead(ctx, vol, item);
     if (item.isFolder()) throw Error(Errc::Invalid, "item is a folder");
     if (!thumbs_)
         throw Error(Errc::Invalid, "no thumbnail service configured");
@@ -289,19 +289,35 @@ bool AccessService::matchesMode(const AuthContext& ctx, const Item& item,
     int64_t want = isOwner ? (wantBits << 6) : wantBits;
     return (mode & want) != 0;
 }
-void AccessService::checkRead(const AuthContext& ctx, const Item& item) {
+void AccessService::checkRead(const AuthContext& ctx, const std::string& vol,
+                              const Item& item) {
     if (ctx.isAdmin) return;
     if (item.owner().empty()) return;  // unowned items are world-readable
-    if (!matchesMode(ctx, item, 04))
-        throw Error(Errc::Permission,
-                    "read denied for user '" + ctx.username + "'");
+    if (matchesMode(ctx, item, 04)) return;
+    // volume sharing grant (security plan §8): a "read" (or stronger)
+    // grant allows reading items the mode bits would deny
+    if (hasGrant(ctx, vol, 04)) return;
+    throw Error(Errc::Permission,
+                "read denied for user '" + ctx.username + "'");
 }
-void AccessService::checkWrite(const AuthContext& ctx, const Item& item) {
+void AccessService::checkWrite(const AuthContext& ctx, const std::string& vol,
+                               const Item& item) {
     if (ctx.isAdmin) return;
     if (item.owner().empty()) return;
-    if (!matchesMode(ctx, item, 02))
-        throw Error(Errc::Permission,
-                    "write denied for user '" + ctx.username + "'");
+    if (matchesMode(ctx, item, 02)) return;
+    // only a read-write grant allows writing
+    if (hasGrant(ctx, vol, 02)) return;
+    throw Error(Errc::Permission,
+                "write denied for user '" + ctx.username + "'");
+}
+// A volume sharing grant for the user: read grants satisfy 04 (read)
+// requests, read-write grants also satisfy 02 (write) requests.
+bool AccessService::hasGrant(const AuthContext& ctx, const std::string& vol,
+                             int wantBits) {
+    if (ctx.userId == 0) return false;  // ambient/local context: no grants
+    int grant = items_->volumeGrant(vol, ctx.userId);
+    if (wantBits == 02) return grant >= 2;
+    return grant >= 1;
 }
 // ---- volumes ------------------------------------------------------------
 void AccessService::requireVolume(const std::string& name) {
@@ -357,6 +373,61 @@ Json AccessService::volumeInfo(const AuthContext& ctx, const std::string& name) 
     out.set("fts_words", static_cast<double>(fts_->wordCount(name)));
     return out;
 }
+
+// ---- volume sharing grants (security plan §8, personas P2) -------------
+
+static void requireGrantRight(const AuthContext& ctx, const std::string& vol,
+                               int64_t ownerId) {
+    if (ctx.isAdmin) return;
+    if (ownerId != ctx.userId)
+        throw Error(Errc::Permission,
+                    "only the volume owner or an admin can manage grants");
+}
+
+Json AccessService::volumeGrantAdd(const AuthContext& ctx,
+                                   const std::string& name,
+                                   const std::string& username,
+                                   bool readWrite) {
+    requireVolume(name);
+    requireGrantRight(ctx, name, items_->volumeOwner(name));
+    if (!users_) throw Error(Errc::Invalid, "user storage not attached");
+    auto user = users_->findByName(username);
+    if (!user) throw Error(Errc::NotFound, "no such user: " + username);
+    if (user->id == items_->volumeOwner(name))
+        throw Error(Errc::Invalid, "the volume owner already has full access");
+    items_->addGrant(name, user->id, readWrite);
+    Json out = Json::makeObject();
+    out.set("volume", name);
+    out.set("user", username);
+    out.set("read_write", readWrite);
+    return out;
+}
+
+bool AccessService::volumeGrantRevoke(const AuthContext& ctx,
+                                      const std::string& name,
+                                      const std::string& username) {
+    requireVolume(name);
+    requireGrantRight(ctx, name, items_->volumeOwner(name));
+    if (!users_) throw Error(Errc::Invalid, "user storage not attached");
+    auto user = users_->findByName(username);
+    if (!user) throw Error(Errc::NotFound, "no such user: " + username);
+    return items_->removeGrant(name, user->id);
+}
+
+Json AccessService::volumeGrants(const AuthContext& ctx,
+                                 const std::string& name) {
+    requireVolume(name);
+    requireGrantRight(ctx, name, items_->volumeOwner(name));
+    auto grants = items_->volumeGrants(name);
+    Json out = Json::makeArray();
+    for (const auto& kv : grants) {
+        Json g = Json::makeObject();
+        g.set("user", kv.first);
+        g.set("read_write", kv.second);
+        out.push(g);
+    }
+    return out;
+}
 // ---- items --------------------------------------------------------------
 Item AccessService::loadItem(const std::string& vol, const std::string& uid) {
     if (!validUid(uid)) throw Error(Errc::Invalid, "invalid uid");
@@ -375,7 +446,7 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
         Item parent = loadItem(vol, parentUid);
         if (!parent.isFolder())
             throw Error(Errc::Invalid, "parent is not a folder");
-        checkWrite(ctx, parent);
+        checkWrite(ctx, vol, parent);
     }
     // Overwrite handling (version chains): an existing item with the same
     // name in the same parent is superseded by this write. Its revision is
@@ -465,7 +536,7 @@ bool AccessService::itemGetContent(
     const std::function<void(const uint8_t*, int64_t)>& sink) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkRead(ctx, item);
+    checkRead(ctx, vol, item);
     if (item.isFolder()) throw Error(Errc::Invalid, "item is a folder");
     int64_t total = storage_->copyTo(vol, item.hash(), sink);
     if (total < 0) throw Error(Errc::Io, "failed to read content");
@@ -490,7 +561,7 @@ Json AccessService::itemPutFolder(const AuthContext& ctx, const std::string& vol
         Item parent = loadItem(vol, parentUid);
         if (!parent.isFolder())
             throw Error(Errc::Invalid, "parent is not a folder");
-        checkWrite(ctx, parent);
+        checkWrite(ctx, vol, parent);
     }
     std::string uid = folderUid(name);
     Json meta = Json::makeObject();
@@ -517,7 +588,7 @@ bool AccessService::itemGet(const AuthContext& ctx, const std::string& vol,
                             const std::string& uid, const std::string& dstPath) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkRead(ctx, item);
+    checkRead(ctx, vol, item);
     if (item.isFolder()) throw Error(Errc::Invalid, "item is a folder");
     std::FILE* f = std::fopen(dstPath.c_str(), "wb");
     if (!f) throw Error(Errc::Io, "cannot open destination: " + dstPath);
@@ -539,7 +610,7 @@ Json AccessService::itemMeta(const AuthContext& ctx, const std::string& vol,
                              const std::string& uid) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkRead(ctx, item);
+    checkRead(ctx, vol, item);
     return item.meta();
 }
 Json AccessService::itemMetaSet(const AuthContext& ctx, const std::string& vol,
@@ -547,7 +618,7 @@ Json AccessService::itemMetaSet(const AuthContext& ctx, const std::string& vol,
                                 const std::vector<std::string>& removeKeys) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkWrite(ctx, item);
+    checkWrite(ctx, vol, item);
     Json meta = item.meta();
     meta.merge(patch);
     for (const auto& key : removeKeys) meta.removePath(key);
@@ -588,7 +659,7 @@ Json AccessService::itemList(const AuthContext& ctx, const std::string& vol,
     Json out = Json::makeArray();
     for (const auto& item : items_->allItems(vol, false)) {
         if (item.parent() != parentUid) continue;
-        checkRead(ctx, item);
+        checkRead(ctx, vol, item);
         Json meta = item.meta();
         meta.set("uid", item.uid());
         out.push(meta);
@@ -636,7 +707,7 @@ Json AccessService::itemFind(const AuthContext& ctx, const std::string& vol,
         } catch (const Error&) {
             throw;
         }
-        checkRead(ctx, item);
+        checkRead(ctx, vol, item);
         Json meta = item.meta();
         meta.set("uid", item.uid());
         hits.push_back(meta);
@@ -686,7 +757,7 @@ Json AccessService::itemFullTextSearch(const AuthContext& ctx,
     for (const auto& uid : uids) {
         auto item = items_->getItem(vol, uid);
         if (!item || item->deleted()) continue;
-        checkRead(ctx, *item);
+        checkRead(ctx, vol, *item);
         Json meta = item->meta();
         meta.set("uid", uid);
         out.push(meta);
@@ -697,7 +768,7 @@ bool AccessService::itemRm(const AuthContext& ctx, const std::string& vol,
                            const std::string& uid) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkWrite(ctx, item);
+    checkWrite(ctx, vol, item);
     if (item.isFolder() && items_->countItems(vol) > 0) {
         // refuse removing a non-empty folder only if it has children
         for (const auto& c : items_->allItems(vol, false))
@@ -721,7 +792,7 @@ bool AccessService::itemUndelete(const AuthContext& ctx, const std::string& vol,
     auto opt = items_->getItem(vol, uid);
     if (!opt) throw Error(Errc::NoEntry, "no such item: " + uid);
     Item item = *opt;
-    checkWrite(ctx, item);
+    checkWrite(ctx, vol, item);
     Json meta = item.meta();
     meta.remove("deleted");
     meta.set("utime", static_cast<double>(nowSec()));
@@ -737,7 +808,7 @@ bool AccessService::itemPurge(const AuthContext& ctx, const std::string& vol,
                               const std::string& uid) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkWrite(ctx, item);
+    checkWrite(ctx, vol, item);
     // purge trigger (spec 1.1.3): item discharged entirely
     fireTrigger("purge", vol, item);
     // version chains: splice neighbors around the purged revision so the
@@ -777,7 +848,7 @@ Json AccessService::itemTrash(const AuthContext& ctx, const std::string& vol) {
     Json out = Json::makeArray();
     for (const auto& item : items_->allItems(vol, true)) {
         if (!item.deleted()) continue;
-        checkRead(ctx, item);
+        checkRead(ctx, vol, item);
         Json meta = item.meta();
         meta.set("uid", item.uid());
         out.push(meta);
@@ -789,7 +860,7 @@ Json AccessService::itemCopy(const AuthContext& ctx, const std::string& vol,
                              const std::string& newParentUid) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkRead(ctx, item);
+    checkRead(ctx, vol, item);
     Json meta = item.meta();
     std::string parent = newParentUid.empty() ? item.parent() : newParentUid;
     if (item.isFolder()) {
@@ -805,7 +876,7 @@ Json AccessService::itemDuplicates(const AuthContext& ctx,
     std::map<std::string, std::vector<std::string>> byHash;
     for (const auto& item : items_->allItems(vol, false)) {
         if (item.isFolder() || item.hash().empty()) continue;
-        checkRead(ctx, item);
+        checkRead(ctx, vol, item);
         byHash[item.hash()].push_back(item.name());
     }
     Json out = Json::makeArray();
@@ -833,7 +904,7 @@ Json AccessService::itemHistogram(const AuthContext& ctx, const std::string& vol
     std::vector<int64_t> counts(static_cast<size_t>(buckets), 0);
     std::map<std::string, int64_t> valueCounts;
     for (const auto& item : items_->allItems(vol, false)) {
-        checkRead(ctx, item);
+        checkRead(ctx, vol, item);
         Json v = item.meta().getPath(key);
         if (v.isNull()) continue;
         if (v.isString()) {
@@ -875,7 +946,7 @@ Json AccessService::itemRename(const AuthContext& ctx, const std::string& vol,
                                const std::string& newName) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkWrite(ctx, item);
+    checkWrite(ctx, vol, item);
     if (newName.empty() || newName == "." || newName == "..")
         throw Error(Errc::Invalid, "invalid name");
     Json meta = item.meta();
@@ -891,12 +962,12 @@ Json AccessService::itemMove(const AuthContext& ctx, const std::string& vol,
                              const std::string& newParentUid) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkWrite(ctx, item);
+    checkWrite(ctx, vol, item);
     if (newParentUid != "0") {
         Item parent = loadItem(vol, newParentUid);
         if (!parent.isFolder())
             throw Error(Errc::Invalid, "target parent is not a folder");
-        checkWrite(ctx, parent);
+        checkWrite(ctx, vol, parent);
     }
     Json meta = item.meta();
     meta.set("parent", newParentUid);
@@ -917,7 +988,7 @@ Json AccessService::itemVersions(const AuthContext& ctx, const std::string& vol,
                                  const std::string& uid) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
-    checkRead(ctx, item);
+    checkRead(ctx, vol, item);
     // forward to the head revision (cycle-safe, tolerant of purged
     // revisions: the head only advances to items that still exist)
     std::set<std::string> seen;
@@ -939,7 +1010,7 @@ Json AccessService::itemVersions(const AuthContext& ctx, const std::string& vol,
     while (validUid(cur) && seen.insert(cur).second) {
         auto it = items_->getItem(vol, cur);
         if (!it) break;
-        checkRead(ctx, *it);
+        checkRead(ctx, vol, *it);
         Json meta = it->meta();
         meta.set("uid", cur);
         revs.push_back(meta);

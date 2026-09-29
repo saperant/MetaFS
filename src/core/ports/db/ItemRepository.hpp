@@ -3,6 +3,7 @@
 #include "core/entities/Item.hpp"
 #include "core/entities/Query.hpp"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,6 +36,18 @@ public:
                                       bool includeDeleted) = 0;
 
     virtual int64_t countItems(const std::string& vol) = 0;
+
+    // ---- volume sharing grants (security plan §8) ----
+    // A grant lets a user read ("read") or also write ("readwrite") a
+    // volume they do not own. Only the volume owner or an admin grants;
+    // grants are per (volume, user).
+    virtual void addGrant(const std::string& vol, int64_t userId,
+                          bool readWrite) = 0;
+    virtual bool removeGrant(const std::string& vol, int64_t userId) = 0;
+    // All grants of a volume: username -> readWrite flag.
+    virtual std::map<std::string, bool> volumeGrants(const std::string& vol) = 0;
+    // The grant for one user: 0 = none, 1 = read, 2 = read+write.
+    virtual int volumeGrant(const std::string& vol, int64_t userId) = 0;
 };
 
 } // namespace metafs::db

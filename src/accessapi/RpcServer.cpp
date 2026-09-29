@@ -131,6 +131,17 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
         return Json(access_->volumeDrop(ctx, args.get("name").asString()));
     if (method == "volume.info")
         return access_->volumeInfo(ctx, args.get("name").asString());
+    if (method == "volume.grantAdd")
+        return access_->volumeGrantAdd(
+            ctx, args.get("name").asString(),
+            args.get("username").asString(),
+            args.get("readWrite").asBool(false));
+    if (method == "volume.grantRevoke")
+        return Json(access_->volumeGrantRevoke(
+            ctx, args.get("name").asString(),
+            args.get("username").asString()));
+    if (method == "volume.grants")
+        return access_->volumeGrants(ctx, args.get("name").asString());
 
     std::string vol = args.get("vol").asString();
     if (method == "item.putData") {

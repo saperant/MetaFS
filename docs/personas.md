@@ -502,6 +502,16 @@ four personas at once.
    `volume`, so the hoarder with three archive volumes can finally answer
    "where *is* that file?" in one command.
 
+8e. **Volume sharing grants / ACLs** [now] — beyond owner/mode bits
+   (security plan §8): the volume owner or an admin grants another user
+   `read` or `read-write` access per volume (`mfs volume grant <vol>
+   <user> [--rw]`, `revoke`, `grants` to list; RPC `volume.grantAdd` /
+   `volume.grantRevoke` / `volume.grants`). A grant lets the user read
+   (or with `--rw`, also write and create) items whose mode bits would
+   otherwise deny access; grants are scoped per volume, the owner can
+   never be granted (they already have full access), and only the owner
+   or an admin manages grants. Enforced across the whole item API.
+
 9. **Aggregation pipeline** (`$group`/`$sum`/`$avg`) [spec] — "papers per
    topic", "GB per MIME" as one query instead of client-side loops.
 10. **Group/ACL + volume-sharing grants** [spec, security plan §8] —

@@ -6,6 +6,7 @@
 
 #include <sqlite3.h>
 
+#include <map>
 #include <mutex>
 #include <string>
 
@@ -40,6 +41,12 @@ public:
     std::vector<Item> allItems(const std::string& vol,
                               bool includeDeleted) override;
     int64_t countItems(const std::string& vol) override;
+    // ---- volume sharing grants ----
+    void addGrant(const std::string& vol, int64_t userId,
+                  bool readWrite) override;
+    bool removeGrant(const std::string& vol, int64_t userId) override;
+    std::map<std::string, bool> volumeGrants(const std::string& vol) override;
+    int volumeGrant(const std::string& vol, int64_t userId) override;
 
     // ---- FtsRepository ----
     void index(const std::string& vol, const std::string& uid,
