@@ -7,6 +7,7 @@
 #include <ctime>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -581,6 +582,36 @@ Json AccessService::volumeGrants(const AuthContext& ctx,
     }
     return out;
 }
+Json AccessService::volumeIndexAdd(const AuthContext& ctx,
+                                    const std::string& vol,
+                                    const std::string& key) {
+    requireVolume(vol);
+    requireGrantRight(ctx, vol, items_->volumeOwner(vol));
+    std::string name = items_->createIndex(vol, key);
+    Json out = Json::makeObject();
+    out.set("key", key);
+    out.set("index", name);
+    return out;
+}
+
+Json AccessService::volumeIndexDrop(const AuthContext& ctx,
+                                    const std::string& vol,
+                                    const std::string& key) {
+    requireVolume(vol);
+    requireGrantRight(ctx, vol, items_->volumeOwner(vol));
+    if (!items_->dropIndex(vol, key))
+        throw Error(Errc::NoEntry, "no such index: " + key);
+    return Json(true);
+}
+
+Json AccessService::volumeIndexList(const AuthContext& ctx,
+                                     const std::string& vol) {
+    requireVolume(vol);
+    Json out = Json::makeArray();
+    for (const auto& k : items_->listIndexes(vol)) out.push(Json(k));
+    return out;
+}
+
 // ---- items --------------------------------------------------------------
 Item AccessService::loadItem(const std::string& vol, const std::string& uid) {
     if (!validUid(uid)) throw Error(Errc::Invalid, "invalid uid");
@@ -854,16 +885,43 @@ Json AccessService::itemFind(const AuthContext& ctx, const std::string& vol,
     requireVolume(vol);
     Query q(expandLocationQuery(query));
     std::vector<Json> hits;
-    for (const auto& item : items_->allItems(vol, false)) {
-        try {
-            if (!q.matches(item.meta())) continue;
-        } catch (const Error&) {
-            throw;
+    // Per-key index fast path (personas P2 13): a single-key equality
+    // query on an indexed key skips the full-volume scan.
+    std::optional<std::vector<Item>> candidates;
+    if (query.isObject() && query.size() == 1) {
+        const auto& kv = *query.object().begin();
+        if (!kv.second.isObject()) {
+            std::string val = kv.second.isString()
+                                  ? kv.second.asString()
+                                  : kv.second.dump();
+            candidates = items_->itemsByKey(vol, kv.first, val);
         }
-        checkRead(ctx, vol, item);
-        Json meta = item.meta();
-        meta.set("uid", item.uid());
-        hits.push_back(meta);
+    }
+    if (candidates) {
+        for (const auto& item : *candidates) {
+            if (item.deleted()) continue;
+            try {
+                if (!q.matches(item.meta())) continue;
+            } catch (const Error&) {
+                throw;
+            }
+            checkRead(ctx, vol, item);
+            Json meta = item.meta();
+            meta.set("uid", item.uid());
+            hits.push_back(meta);
+        }
+    } else {
+        for (const auto& item : items_->allItems(vol, false)) {
+            try {
+                if (!q.matches(item.meta())) continue;
+            } catch (const Error&) {
+                throw;
+            }
+            checkRead(ctx, vol, item);
+            Json meta = item.meta();
+            meta.set("uid", item.uid());
+            hits.push_back(meta);
+        }
     }
     if (!sortKey.empty()) {
         std::stable_sort(hits.begin(), hits.end(),

@@ -170,6 +170,15 @@ bool SqliteDatabase::dropVolume(const std::string& vol) {
         st.bind(1, vol);
         st.step();
     }
+    {
+        std::string prefix = "idx_" + vol + "_";
+        Stmt q(db_, "SELECT name FROM sqlite_master WHERE type='index' "
+                     "AND name LIKE ?1 || '%'");
+        q.bind(1, prefix);
+        std::vector<std::string> names;
+        while (q.step() == SQLITE_ROW) names.push_back(q.text(0));
+        for (const auto& n : names) exec(("DROP INDEX " + n).c_str());
+    }
     Stmt st(db_, "DELETE FROM volumes WHERE name=?1");
     st.bind(1, vol);
     st.step();
@@ -255,6 +264,113 @@ std::vector<Item> SqliteDatabase::allItems(const std::string& vol,
                       : "SELECT uid, meta, deleted FROM items WHERE vol=?1 "
                         "AND deleted=0");
     st.bind(1, vol);
+    while (st.step() == SQLITE_ROW) {
+        Json meta;
+        if (!Json::parse(st.text(1), meta)) continue;
+        Item item(meta);
+        item.setUid(st.text(0));
+        item.setDeleted(st.int64(2) != 0);
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
+// Per-key metadata indexes (personas P2 13): a validated metadata key is
+// safe to interpolate into a json_extract expression index name.
+static bool validIndexKey(const std::string& key) {
+    if (key.empty() || key.size() > 128) return false;
+    for (char c : key) {
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '.';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static std::string indexName(const std::string& vol, const std::string& key) {
+    std::string k;
+    for (char c : key) k += (c == '.') ? '_' : c;
+    return "idx_" + vol + "_" + k;
+}
+
+std::string SqliteDatabase::createIndex(const std::string& vol,
+                                        const std::string& key) {
+    if (!validIndexKey(key))
+        throw Error(Errc::Invalid, "invalid index key: " + key);
+    std::string name = indexName(vol, key);
+    std::string sql = "CREATE INDEX IF NOT EXISTS " + name +
+                      " ON items (json_extract(meta, '$." + key + "'))"
+                      " WHERE vol='" + vol + "' AND deleted=0";
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        char* err = nullptr;
+        int rc = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, &err);
+        if (rc != SQLITE_OK) {
+            std::string msg = err ? err : "unknown error";
+            sqlite3_free(err);
+            throw std::runtime_error("sqlite error: " + msg);
+        }
+    }
+    return name;
+}
+
+bool SqliteDatabase::dropIndex(const std::string& vol,
+                               const std::string& key) {
+    if (!validIndexKey(key)) return false;
+    std::string name = indexName(vol, key);
+    std::lock_guard<std::mutex> lock(mu_);
+    {
+        Stmt check(db_, "SELECT 1 FROM sqlite_master WHERE type='index' "
+                        "AND name=?1");
+        check.bind(1, name);
+        if (check.step() != SQLITE_ROW) return false;
+    }
+    exec(("DROP INDEX " + name).c_str());
+    return true;
+}
+
+std::vector<std::string> SqliteDatabase::listIndexes(
+    const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<std::string> out;
+    std::string prefix = "idx_" + vol + "_";
+    Stmt st(db_, "SELECT name FROM sqlite_master WHERE type='index' "
+                 "AND name LIKE ?1 || '%'");
+    st.bind(1, prefix);
+    while (st.step() == SQLITE_ROW) out.push_back(st.text(0));
+    return out;
+}
+
+std::optional<std::vector<Item>> SqliteDatabase::itemsByKey(
+    const std::string& vol, const std::string& key,
+    const std::string& value) {
+    if (!validIndexKey(key)) return std::nullopt;
+    std::lock_guard<std::mutex> lock(mu_);
+    {
+        Stmt st(db_, "SELECT 1 FROM sqlite_master WHERE type='index' "
+                     "AND name=?1");
+        st.bind(1, indexName(vol, key));
+        if (st.step() != SQLITE_ROW) return std::nullopt;
+    }
+    std::vector<Item> out;
+    std::string sql =
+        "SELECT uid, meta, deleted FROM items "
+        "WHERE vol=?1 AND deleted=0 AND "
+        "json_extract(meta, '$." + key + "')=?2";
+    Stmt st(db_, sql.c_str());
+    st.bind(1, vol);
+    bool numeric = !value.empty();
+    for (char ch : value) {
+        if (!std::isdigit(static_cast<unsigned char>(ch)) && ch != '.' &&
+            ch != '-' && ch != '+') {
+            numeric = false;
+            break;
+        }
+    }
+    if (numeric)
+        st.bind(2, std::strtod(value.c_str(), nullptr));
+    else
+        st.bind(2, value);
     while (st.step() == SQLITE_ROW) {
         Json meta;
         if (!Json::parse(st.text(1), meta)) continue;

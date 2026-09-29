@@ -57,6 +57,14 @@ public:
                            const std::string& username);
     // All grants of a volume: [{ "user", "read_write" }]. Owner or admin.
     Json volumeGrants(const AuthContext& ctx, const std::string& name);
+    // ---- per-key metadata indexes (personas P2 13) ----
+    // Create/drop/list a per-key metadata index on a volume (owner or
+    // admin only). createIndex returns {"key", "index"}.
+    Json volumeIndexAdd(const AuthContext& ctx, const std::string& vol,
+                        const std::string& key);
+    Json volumeIndexDrop(const AuthContext& ctx, const std::string& vol,
+                         const std::string& key);
+    Json volumeIndexList(const AuthContext& ctx, const std::string& vol);
 
     // ---- items ----
     Json itemPut(const AuthContext& ctx, const std::string& vol,

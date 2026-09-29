@@ -531,9 +531,16 @@ four personas at once.
     [now].
 12. **FTS beyond plain text** — needs 1; include OCR for scanned tax PDFs
     (the family persona's documents are scans, not digital text) [gap].
-13. **Index coverage/perf**: per-key indexes via SQLite `json_extract` /
-    PG GIN [per architecture plan] — `hist` and `find` scale depends on
-    this at hoarder scale.
+13. **Index coverage/perf** [now] — per-key metadata indexes via the
+    architecture plan's backend support: `mfs volume index <vol> <key>`
+    (plus `unindex`, `indexes`) creates a `json_extract` expression index
+    (SQLite) or a functional `meta::json->>` index (PostgreSQL), scoped
+    per volume and cascaded on volume drop; only the owner or an admin
+    manages indexes. `find` transparently uses the index for single-key
+    equality queries (strings and numbers), falling back to the scan for
+    operator queries or unindexed keys, so `hist` and `find` now scale at
+    hoarder scale. Also available as `volume.indexAdd`/`indexDrop`/
+    `indexList` RPC and on the whole Access API surface.
 14. **Saved searches / smart folders** [gap] — persistent queries the
     student and family user can pin as "views"; pairs naturally with the
     no-topology design.

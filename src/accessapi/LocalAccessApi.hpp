@@ -35,6 +35,11 @@ public:
     bool volumeGrantRevoke(const std::string& name,
                            const std::string& username) override;
     Json volumeGrants(const std::string& name) override;
+    Json volumeIndexAdd(const std::string& vol,
+                        const std::string& key) override;
+    Json volumeIndexDrop(const std::string& vol,
+                         const std::string& key) override;
+    Json volumeIndexList(const std::string& vol) override;
 
     // ---- items ----
     Json itemPut(const std::string& vol, const std::string& name,

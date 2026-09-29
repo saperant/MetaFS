@@ -47,6 +47,14 @@ public:
     bool removeGrant(const std::string& vol, int64_t userId) override;
     std::map<std::string, bool> volumeGrants(const std::string& vol) override;
     int volumeGrant(const std::string& vol, int64_t userId) override;
+    // ---- per-key metadata indexes ----
+    std::string createIndex(const std::string& vol,
+                            const std::string& key) override;
+    bool dropIndex(const std::string& vol, const std::string& key) override;
+    std::vector<std::string> listIndexes(const std::string& vol) override;
+    std::optional<std::vector<Item>> itemsByKey(
+        const std::string& vol, const std::string& key,
+        const std::string& value) override;
 
     // ---- FtsRepository ----
     void index(const std::string& vol, const std::string& uid,
