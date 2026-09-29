@@ -205,6 +205,9 @@ Json PgAccessApi::itemHistogram(const std::string& vol, const std::string& key,
     return access_->itemHistogram(ambientContext(), vol, key, rangeStart,
                                    rangeEnd, buckets);
 }
+Json PgAccessApi::itemAggregate(const std::string& vol, const Json& pipeline) {
+    return access_->itemAggregate(ambientContext(), vol, pipeline);
+}
 
 Json PgAccessApi::itemRename(const std::string& vol, const std::string& uid,
                             const std::string& newName) {

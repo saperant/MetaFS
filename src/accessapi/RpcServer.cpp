@@ -209,6 +209,8 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
             ctx, vol, args.get("key").asString(),
             args.get("rangeStart").asNumber(0),
             args.get("rangeEnd").asNumber(0), args.get("buckets").asInt(10));
+    if (method == "item.aggregate")
+        return access_->itemAggregate(ctx, vol, args.get("pipeline"));
     if (method == "item.rename")
         return access_->itemRename(ctx, vol, args.get("uid").asString(),
                                    args.get("newName").asString());

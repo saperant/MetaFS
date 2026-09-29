@@ -67,6 +67,10 @@ public:
     virtual Json itemHistogram(const std::string& vol, const std::string& key,
                                double rangeStart, double rangeEnd,
                                int64_t buckets) = 0;
+    // Aggregation pipeline (spec programming.md section 5): stages
+    // $match/$project/$unwind/$group/$sort/$limit/$skip/$sample.
+    virtual Json itemAggregate(const std::string& vol,
+                               const Json& pipeline) = 0;
     virtual Json itemRename(const std::string& vol, const std::string& uid,
                             const std::string& newName) = 0;
     virtual Json itemMove(const std::string& vol, const std::string& uid,

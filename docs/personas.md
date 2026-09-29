@@ -512,8 +512,15 @@ four personas at once.
    never be granted (they already have full access), and only the owner
    or an admin manages grants. Enforced across the whole item API.
 
-9. **Aggregation pipeline** (`$group`/`$sum`/`$avg`) [spec] — "papers per
-   topic", "GB per MIME" as one query instead of client-side loops.
+9. **Aggregation pipeline** (`$group`/`$sum`/`$avg`) [now] — "papers per
+   topic", "GB per MIME" as one query instead of client-side loops:
+   `mfs agg '<pipeline>'` (or `@file`) runs the spec's MongoDB-style
+   pipeline (`$match`, `$project`, `$unwind`, `$group`, `$sort`, `$limit`,
+   `$skip`, `$sample`; accumulators `$sum`/`$avg`/`$min`/`$max`/`$push`/
+   `$addToSet`; expressions like `$add`/`$multiply`/`$toUpper`/`$concat`)
+   server-side over the volume, with read permissions enforced (unknown
+   stages and accumulators are rejected per the security plan). Also
+   available as `item.aggregate` RPC and on the whole Access API surface.
 10. **Group/ACL + volume-sharing grants** [spec, security plan §8] —
     family and lab sharing beyond owner/mode bits.
 11. **Smart-date correctness in queries and `meta`** ~~[now-gap, bug]~~

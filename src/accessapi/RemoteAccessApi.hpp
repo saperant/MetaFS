@@ -62,6 +62,8 @@ public:
     Json itemHistogram(const std::string& vol, const std::string& key,
                        double rangeStart, double rangeEnd,
                        int64_t buckets) override;
+    Json itemAggregate(const std::string& vol,
+                       const Json& pipeline) override;
     Json itemRename(const std::string& vol, const std::string& uid,
                     const std::string& newName) override;
     Json itemMove(const std::string& vol, const std::string& uid,

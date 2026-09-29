@@ -171,7 +171,7 @@ void Cli::usage() {
            "  trigger [handler] [event] [uid]       list or fire triggers\n"
            "  thumb <uid> <dst-path>                export thumbnail PNG\n"
            "  thumb --regenerate <uid>... | --all    re-generate thumbnails\n"
-           "  hist <key> [range] [buckets]          histogram (mfind -H)\n"
+           "  hist <key> [range] [buckets]          histogram (mfind -H)\n"        "  agg <pipeline-json|@file>              aggregation pipeline\n"
            "  login <username>                     authenticate (network)\n"
            "  users                                 list users\n"
            "  quota [<user>] [--set <size>|unlimited] per-user usage and quota\n";
@@ -252,6 +252,8 @@ int Cli::run(int argc, char** argv) {
                                           cargs.data());
         if (cmd == "hist") return cmdHist(static_cast<int>(cargs.size()),
                                          cargs.data());
+        if (cmd == "agg") return cmdAgg(static_cast<int>(cargs.size()),
+                                        cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
                                            cargs.data());
         if (cmd == "users") return cmdUsers(static_cast<int>(cargs.size()),
@@ -1115,6 +1117,33 @@ int Cli::cmdMarc(int argc, char** argv) {
     return 0;
 }
 
+int Cli::cmdAgg(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "agg <pipeline.json | @file>\n";
+        return 1;
+    }
+    std::string text;
+    if (args[0][0] == '@') {
+        std::ifstream in(args[0].substr(1));
+        if (!in) {
+            std::cerr << "cannot read " << args[0].substr(1) << "\n";
+            return 1;
+        }
+        text.assign(std::istreambuf_iterator<char>(in),
+                   std::istreambuf_iterator<char>());
+    } else {
+        text = args[0];
+    }
+    Json pipeline;
+    if (!Json::parse(text, pipeline)) {
+        std::cerr << "invalid pipeline JSON\n";
+        return 1;
+    }
+    Json out = api_->itemAggregate(volume_, pipeline);
+    std::cout << out.dumpPretty();
+    return 0;
+}
 int Cli::cmdHist(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
     if (args.empty()) {
