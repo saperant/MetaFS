@@ -141,7 +141,8 @@ void Cli::usage() {
            "commands:\n"
            "  volume create|list|drop|info <name>   manage volumes (metafs)\n"
            "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
-           "  find <term|key:term>... [-l|-j]       search, terms ANDed (mfind)\n"
+           "  find <term|key:term>... [-l|-j] [--all] search, terms ANDed (mfind);\n"
+           "    --all searches every volume\n"
            "    location:City|city=X,dist=200km|lat=..,long=..  geo search\n"
            "  meta --key=val ... <uid>              set metadata (mmeta)\n"
            "  meta --key ... <uid>                  show key\n"
@@ -390,9 +391,10 @@ int Cli::cmdFind(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
     bool longListing = hasFlag(args, "-l");
     bool json = hasFlag(args, "-j");
+    bool allVolumes = hasFlag(args, "--all");
     std::string format = optValue(args, "-o");
     if (args.empty()) {
-        std::cerr << "find <term|key:term> [term...]\n";
+        std::cerr << "find <term|key:term> [term...] [--all]\n";
         return 1;
     }
     // multiple terms are combined with AND (spec 3.2.2); fts: terms are
@@ -400,32 +402,76 @@ int Cli::cmdFind(int argc, char** argv) {
     std::vector<std::string> ftsTerms;
     Json query = termsToQuery(args, ftsTerms);
     if (query.isNull() && ftsTerms.empty()) return 0;
-    Json hits;
-    if (!query.isNull()) {
-        hits = api_->itemFind(volume_, query, "", false, 0, -1);
+
+    // search one volume, or fan out across all of them (--all, personas
+    // P2: multi-volume find). Hits are annotated with their volume.
+    std::vector<std::string> volumes;
+    if (allVolumes) {
+        Json vols = api_->volumesList();
+        for (const auto& v : vols.array())
+            volumes.push_back(v.get("name").asString());
     } else {
-        // fts-only search
-        hits = api_->itemFullTextSearch(volume_, ftsTerms[0]);
+        volumes.push_back(volume_);
+    }
+
+    Json hits = Json::makeArray();
+    std::map<std::string, Json> hitsByVol;
+    for (const auto& vol : volumes) {
+        Json volHits;
+        if (!query.isNull()) {
+            try {
+                volHits = api_->itemFind(vol, query, "", false, 0, -1);
+            } catch (const Error&) {
+                if (!allVolumes) throw;
+                continue;  // --all skips volumes the user cannot access
+            }
+        } else {
+            // fts-only search
+            try {
+                volHits = api_->itemFullTextSearch(vol, ftsTerms[0]);
+            } catch (const Error&) {
+                if (!allVolumes) throw;
+                continue;
+            }
+        }
+        if (!ftsTerms.empty()) {
+            // intersect with full text results for each term
+            for (const auto& term : ftsTerms) {
+                Json ftsHits = api_->itemFullTextSearch(vol, term);
+                std::set<std::string> keep;
+                for (const auto& h : ftsHits.array())
+                    keep.insert(h.get("uid").asString());
+                Json kept = Json::makeArray();
+                for (const auto& h : volHits.array())
+                    if (keep.count(h.get("uid").asString()) > 0)
+                        kept.push(h);
+                volHits = kept;
+            }
+        }
+        hitsByVol[vol] = volHits;
+        for (auto h : volHits.array()) {
+            if (allVolumes) h.set("volume", vol);
+            hits.push(h);
+        }
     }
     if (!ftsTerms.empty()) {
-        // intersect with full text results for each term
-        for (const auto& term : ftsTerms) {
-            Json ftsHits = api_->itemFullTextSearch(volume_, term);
-            std::set<std::string> keep;
-            for (const auto& h : ftsHits.array())
-                keep.insert(h.get("uid").asString());
-            Json kept = Json::makeArray();
-            for (const auto& h : hits.array())
-                if (keep.count(h.get("uid").asString()) > 0) kept.push(h);
-            hits = kept;
-        }
-    } else if (hits.size() == 0 && query.isObject() &&
-               query.contains("name")) {
+        printItems(hits, longListing, json, format);
+        return 0;
+    }
+    if (hits.size() == 0 && query.isObject() && query.contains("name")) {
         // single bare term, no name match: fall back to full text search
-        // like upstream mfind does by default
-        Json ftsHits =
-            api_->itemFullTextSearch(volume_, query.get("name").asString());
-        printItems(ftsHits, longListing, json, format);
+        // like upstream mfind does by default (per volume for --all)
+        Json ftsAll = Json::makeArray();
+        for (const auto& kv : hitsByVol) {
+            try {
+                Json ftsHits = api_->itemFullTextSearch(
+                    kv.first, query.get("name").asString());
+                for (const auto& h : ftsHits.array()) ftsAll.push(h);
+            } catch (const Error&) {
+                if (!allVolumes) throw;
+            }
+        }
+        printItems(ftsAll, longListing, json, format);
         return 0;
     }
     printItems(hits, longListing, json, format);

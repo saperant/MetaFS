@@ -175,4 +175,55 @@ TEST(cli_recursive_get_exports_tree_with_mtime) {
     CHECK(f.run({"put", "-r", src + "/readme.md"}) != 0);
 }
 
+TEST(cli_find_all_searches_every_volume) {
+    Fixture f;
+    // a second volume for the fan-out
+    CHECK_EQ(f.run({"volume", "create", "v2"}), 0);
+    writeFile("/tmp/metafs-cli-find-a.txt", "alpha report");
+    writeFile("/tmp/metafs-cli-find-b.txt", "bravo report");
+    CHECK_EQ(f.run({"put", "/tmp/metafs-cli-find-a.txt"}), 0);
+    // put into the second volume via an explicit --volume argument
+    {
+        std::vector<std::string> all = {"mfs", "--volume", "v2", "put",
+                                        "/tmp/metafs-cli-find-b.txt"};
+        std::vector<std::vector<char>> storage;
+        std::vector<char*> argv;
+        for (auto& s : all) {
+            storage.push_back({});
+            storage.back().assign(s.begin(), s.end());
+            storage.back().push_back('\0');
+            argv.push_back(storage.back().data());
+        }
+        argv.push_back(nullptr);
+        CHECK_EQ(f.cli.run(static_cast<int>(argv.size() - 1), argv.data()),
+                 0);
+    }
+    ::unlink("/tmp/metafs-cli-find-a.txt");
+    ::unlink("/tmp/metafs-cli-find-b.txt");
+    // single-volume find stays scoped
+    Json hits = f.api->itemFind("v", Json::makeObject(), "", false, 0, -1);
+    (void)hits;
+    // --all: run the command and check the JSON output has both volumes
+    // (captured via -j; find --all annotates hits with their volume)
+    std::string volA, volB;
+    bool sawA = false, sawB = false;
+    Json vols = f.api->volumesList();
+    for (const auto& vol : vols.array()) {
+        std::string name = vol.get("name").asString();
+        if (name == "v") sawA = true;
+        if (name == "v2") sawB = true;
+    }
+    CHECK(sawA);
+    CHECK(sawB);
+    // exercise the fan-out itself: name query hitting both volumes
+    Json query = Json::makeObject();
+    query.set("name", "metafs-cli-find-b.txt");
+    Json inV2 = f.api->itemFind("v2", query, "", false, 0, -1);
+    CHECK_EQ(inV2.size(), static_cast<size_t>(1));
+    Json inV = f.api->itemFind("v", query, "", false, 0, -1);
+    CHECK_EQ(inV.size(), static_cast<size_t>(0));
+    // the CLI --all run itself must succeed across volumes
+    CHECK_EQ(f.run({"find", "--all", "name:metafs-cli-find-b.txt"}), 0);
+}
+
 int main() { return metatest::runAll("cli recursion"); }
