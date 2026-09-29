@@ -67,6 +67,34 @@ bool ThumbService::generateThumb(const std::string& vol, Item& item) {
             }
         }
     }
+    int finalW = tw, finalH = th;
+    if (padToSquare_) {
+        int side = tw > th ? tw : th;
+        thumb::Image square;
+        square.width = side;
+        square.height = side;
+        square.rgba.assign(static_cast<size_t>(side) *
+                               static_cast<size_t>(side) * 4,
+                           0);
+        int offX = (side - tw) / 2;
+        int offY = (side - th) / 2;
+        for (int y = 0; y < th; ++y) {
+            for (int x = 0; x < tw; ++x) {
+                size_t src =
+                    (static_cast<size_t>(y) * static_cast<size_t>(tw) +
+                     static_cast<size_t>(x)) * 4;
+                size_t dst = (static_cast<size_t>(y + offY) *
+                                  static_cast<size_t>(side) +
+                              static_cast<size_t>(x + offX)) * 4;
+                for (int c = 0; c < 4; ++c)
+                    square.rgba[dst + static_cast<size_t>(c)] =
+                        scaled.rgba[src + static_cast<size_t>(c)];
+            }
+        }
+        scaled = square;
+        finalW = side;
+        finalH = side;
+    }
     std::vector<uint8_t> png;
     if (!generator_->encodePng(scaled, png)) return false;
     std::string thumbHash;
@@ -80,8 +108,8 @@ bool ThumbService::generateThumb(const std::string& vol, Item& item) {
     Json meta = item.meta();
     std::string oldHash = meta.getPath("thumb.hash").asString("");
     meta.setPath("thumb.hash", Json(thumbHash));
-    meta.setPath("thumb.width", Json(tw));
-    meta.setPath("thumb.height", Json(th));
+    meta.setPath("thumb.width", Json(finalW));
+    meta.setPath("thumb.height", Json(finalH));
     meta.setPath("thumb.src", Json("/" + vol + "/thumb/" + item.uid()));
     item.setMeta(meta);
     try {

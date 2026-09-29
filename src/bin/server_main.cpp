@@ -82,6 +82,9 @@ int main(int argc, char** argv) {
             access->setCitationProvider(cp);
         auto thumbs = std::make_shared<metafs::ThumbService>(
             sqlite, storage, metafs::thumb::makeBuiltInThumbGenerator());
+        const char* square = std::getenv("METAFS_THUMB_SQUARE");
+        if (square && *square && *square != '0')
+            thumbs->setPadToSquare(true);
         access->setThumbService(thumbs);
         auto triggers = std::make_shared<metafs::TriggerService>();
         for (auto& t : metafs::trigger::loadCommandTriggers(

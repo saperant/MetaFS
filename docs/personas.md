@@ -411,9 +411,10 @@ four personas at once.
    stack: `GET /{volume}/thumb/{uid}` (PNG), `GET /{volume}/gallery`
    (image items + thumb refs, `?limit=`), `item.thumb`/`item.thumbs`
    RPC methods, and `mfs thumb <uid> <dst>`; browsers can authenticate
-   `<img>` requests via `?token=<jwt>` [now]. Still missing: video
-   poster frames, WebP/HEIC, and cropping/pad-to-square for a pretty
-   grid [gap].
+   `<img>` requests via `?token=<jwt>` [now]. Pad-to-square for a pretty grid landed: `METAFS_THUMB_SQUARE=1`
+   centers thumbnails on a transparent square canvas and records the
+   padded dimensions [now]. Still missing: video poster frames and
+   WebP/HEIC [gap].
 
 ### P1 — strong differentiators
 
