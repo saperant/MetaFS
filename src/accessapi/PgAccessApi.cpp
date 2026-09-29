@@ -108,6 +108,19 @@ bool PgAccessApi::volumeDrop(const std::string& name) {
 Json PgAccessApi::volumeInfo(const std::string& name) {
     return access_->volumeInfo(ambientContext(), name);
 }
+Json PgAccessApi::volumeGrantAdd(const std::string& name,
+                                 const std::string& username,
+                                 bool readWrite) {
+    return access_->volumeGrantAdd(ambientContext(), name, username,
+                                   readWrite);
+}
+bool PgAccessApi::volumeGrantRevoke(const std::string& name,
+                                    const std::string& username) {
+    return access_->volumeGrantRevoke(ambientContext(), name, username);
+}
+Json PgAccessApi::volumeGrants(const std::string& name) {
+    return access_->volumeGrants(ambientContext(), name);
+}
 
 // ---- items ----
 

@@ -97,6 +97,11 @@ SqliteDatabase::SqliteDatabase(const std::string& path) {
             exec("ALTER TABLE users ADD COLUMN "
                  "quota INTEGER NOT NULL DEFAULT -1");
     }
+    exec("CREATE TABLE IF NOT EXISTS volume_grants ("
+         " vol TEXT NOT NULL,"
+         " user_id INTEGER NOT NULL,"
+         " read_write INTEGER NOT NULL DEFAULT 0,"
+         " PRIMARY KEY (vol, user_id))");
     exec("CREATE TABLE IF NOT EXISTS sessions ("
          " token TEXT PRIMARY KEY,"
          " user_id INTEGER NOT NULL,"
@@ -157,6 +162,11 @@ bool SqliteDatabase::dropVolume(const std::string& vol) {
     }
     {
         Stmt st(db_, "DELETE FROM fts WHERE vol=?1");
+        st.bind(1, vol);
+        st.step();
+    }
+    {
+        Stmt st(db_, "DELETE FROM volume_grants WHERE vol=?1");
         st.bind(1, vol);
         st.step();
     }
@@ -262,6 +272,51 @@ int64_t SqliteDatabase::countItems(const std::string& vol) {
     st.bind(1, vol);
     if (st.step() != SQLITE_ROW) return 0;
     return st.int64(0);
+}
+
+// ---- volume sharing grants ----------------------------------------------
+
+void SqliteDatabase::addGrant(const std::string& vol, int64_t userId,
+                              bool readWrite) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Stmt st(db_, "INSERT OR REPLACE INTO volume_grants "
+                 "(vol, user_id, read_write) VALUES (?1, ?2, ?3)");
+    st.bind(1, vol);
+    st.bind(2, userId);
+    st.bind(3, readWrite ? int64_t(1) : int64_t(0));
+    st.step();
+}
+
+bool SqliteDatabase::removeGrant(const std::string& vol, int64_t userId) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Stmt st(db_, "DELETE FROM volume_grants WHERE vol=?1 AND user_id=?2");
+    st.bind(1, vol);
+    st.bind(2, userId);
+    st.step();
+    return sqlite3_changes(db_) > 0;
+}
+
+std::map<std::string, bool> SqliteDatabase::volumeGrants(
+    const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::map<std::string, bool> out;
+    Stmt st(db_, "SELECT u.username, g.read_write FROM volume_grants g "
+                 "JOIN users u ON u.id = g.user_id WHERE g.vol=?1 "
+                 "ORDER BY u.username");
+    st.bind(1, vol);
+    while (st.step() == SQLITE_ROW)
+        out[st.text(0)] = st.int64(1) != 0;
+    return out;
+}
+
+int SqliteDatabase::volumeGrant(const std::string& vol, int64_t userId) {
+    std::lock_guard<std::mutex> lock(mu_);
+    Stmt st(db_, "SELECT read_write FROM volume_grants "
+                 "WHERE vol=?1 AND user_id=?2");
+    st.bind(1, vol);
+    st.bind(2, userId);
+    if (st.step() != SQLITE_ROW) return 0;
+    return st.int64(0) != 0 ? 2 : 1;
 }
 
 // ---- FtsRepository -------------------------------------------------------

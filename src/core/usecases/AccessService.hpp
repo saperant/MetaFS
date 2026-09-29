@@ -48,6 +48,15 @@ public:
     bool volumeDrop(const AuthContext& ctx, const std::string& name);
     Json volumeInfo(const AuthContext& ctx, const std::string& name);
     void requireVolume(const std::string& name);
+    // ---- volume sharing grants (security plan §8, personas P2) ----
+    // Grant a user read (readWrite=false) or read-write access to a
+    // volume. Only the volume owner or an admin can grant.
+    Json volumeGrantAdd(const AuthContext& ctx, const std::string& name,
+                        const std::string& username, bool readWrite);
+    bool volumeGrantRevoke(const AuthContext& ctx, const std::string& name,
+                           const std::string& username);
+    // All grants of a volume: [{ "user", "read_write" }]. Owner or admin.
+    Json volumeGrants(const AuthContext& ctx, const std::string& name);
 
     // ---- items ----
     Json itemPut(const AuthContext& ctx, const std::string& vol,
@@ -196,8 +205,12 @@ public:
 
 private:
     Item loadItem(const std::string& vol, const std::string& uid);
-    void checkRead(const AuthContext& ctx, const Item& item);
-    void checkWrite(const AuthContext& ctx, const Item& item);
+    void checkRead(const AuthContext& ctx, const std::string& vol,
+                   const Item& item);
+    void checkWrite(const AuthContext& ctx, const std::string& vol,
+                    const Item& item);
+    bool hasGrant(const AuthContext& ctx, const std::string& vol,
+                  int wantBits);
     void indexItemText(const std::string& vol, const Item& item);
     bool matchesMode(const AuthContext& ctx, const Item& item, int64_t wantBits);
     std::string storagePath(const std::string& hash) const;

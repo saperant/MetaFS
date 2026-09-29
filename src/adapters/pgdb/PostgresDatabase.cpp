@@ -118,6 +118,11 @@ PostgresDatabase::PostgresDatabase(const std::string& connectionString) {
          " enabled INTEGER NOT NULL DEFAULT 1,"
          " quota BIGINT NOT NULL DEFAULT -1)");
     
+    exec("CREATE TABLE IF NOT EXISTS volume_grants ("
+         " vol TEXT NOT NULL,"
+         " user_id BIGINT NOT NULL,"
+         " read_write INTEGER NOT NULL DEFAULT 0,"
+         " PRIMARY KEY (vol, user_id))");
     exec("CREATE TABLE IF NOT EXISTS sessions ("
          " token TEXT PRIMARY KEY,"
          " user_id BIGINT NOT NULL,"
@@ -181,6 +186,7 @@ bool PostgresDatabase::dropVolume(const std::string& vol) {
     
     exec(("DELETE FROM items WHERE vol = '" + escaped_vol + "'").c_str());
     exec(("DELETE FROM fts WHERE vol = '" + escaped_vol + "'").c_str());
+    exec(("DELETE FROM volume_grants WHERE vol = '" + escaped_vol + "'").c_str());
     exec(("DELETE FROM volumes WHERE name = '" + escaped_vol + "'").c_str());
     
     return true;
@@ -360,6 +366,60 @@ int64_t PostgresDatabase::wordCount(const std::string& vol) {
     check(conn_, res.get(), "wordCount");
     if (PQntuples(res.get()) == 0) return 0;
     return get_int64(res.get(), 0, 0);
+}
+
+// ============================================================================
+// Volume sharing grants Implementation
+// ============================================================================
+
+void PostgresDatabase::addGrant(const std::string& vol, int64_t userId,
+                                bool readWrite) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    int rw = readWrite ? 1 : 0;
+    std::string sql = "INSERT INTO volume_grants (vol, user_id, read_write) "
+                      "VALUES ('" +
+                      escaped_vol + "', " + std::to_string(userId) + ", " +
+                      std::to_string(rw) +
+                      ") ON CONFLICT (vol, user_id) DO UPDATE SET "
+                      "read_write = EXCLUDED.read_write";
+    exec(sql.c_str());
+}
+
+bool PostgresDatabase::removeGrant(const std::string& vol, int64_t userId) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "DELETE FROM volume_grants WHERE vol = '" + escaped_vol +
+                      "' AND user_id = " + std::to_string(userId);
+    exec(sql.c_str());
+    return true;
+}
+
+std::map<std::string, bool> PostgresDatabase::volumeGrants(
+    const std::string& vol) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::map<std::string, bool> out;
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT u.username, g.read_write FROM volume_grants g "
+                      "JOIN users u ON u.id = g.user_id WHERE g.vol = '" +
+                      escaped_vol + "' ORDER BY u.username";
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "volumeGrants");
+    for (int i = 0; i < PQntuples(res.get()); i++) {
+        out[get_text(res.get(), i, 0)] = get_bool(res.get(), i, 1);
+    }
+    return out;
+}
+
+int PostgresDatabase::volumeGrant(const std::string& vol, int64_t userId) {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::string escaped_vol = escape_sql(vol);
+    std::string sql = "SELECT read_write FROM volume_grants WHERE vol = '" +
+                      escaped_vol + "' AND user_id = " + std::to_string(userId);
+    PgResult res(conn_, sql.c_str());
+    check(conn_, res.get(), "volumeGrant");
+    if (PQntuples(res.get()) == 0) return 0;
+    return get_bool(res.get(), 0, 0) ? 2 : 1;
 }
 
 // ============================================================================

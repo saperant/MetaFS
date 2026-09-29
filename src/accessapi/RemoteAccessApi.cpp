@@ -164,6 +164,27 @@ Json RemoteAccessApi::volumeInfo(const std::string& name) {
     args.set("name", name);
     return callChecked("volume.info", args);
 }
+Json RemoteAccessApi::volumeGrantAdd(const std::string& name,
+                                     const std::string& username,
+                                     bool readWrite) {
+    Json args = Json::makeObject();
+    args.set("name", name);
+    args.set("username", username);
+    args.set("readWrite", readWrite);
+    return callChecked("volume.grantAdd", args);
+}
+bool RemoteAccessApi::volumeGrantRevoke(const std::string& name,
+                                        const std::string& username) {
+    Json args = Json::makeObject();
+    args.set("name", name);
+    args.set("username", username);
+    return boolCall("volume.grantRevoke", args);
+}
+Json RemoteAccessApi::volumeGrants(const std::string& name) {
+    Json args = Json::makeObject();
+    args.set("name", name);
+    return callChecked("volume.grants", args);
+}
 
 // ---- items ----
 

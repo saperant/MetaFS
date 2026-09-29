@@ -102,7 +102,10 @@ swapped (e.g. FIPS module).
 
 ## 8. Deferred (tracked for later milestones)
 
-* Group/ACL mapping in network mode; volume sharing grants table.
+* ~~Group/ACL mapping in network mode; volume sharing grants table~~ —
+  **shipped**: per-volume sharing grants (read / read-write) stored in a
+  `volume_grants` table, enforced as an allowance beyond mode bits; only
+  the volume owner or an admin grants. See `AccessService::hasGrant`.
 * LDAP authenticator adapter.
 * TLS client-certificate auth; mTLS between CLI/FUSE and server.
 * Rate limiting / lockout on repeated failed logins (documented; needs a

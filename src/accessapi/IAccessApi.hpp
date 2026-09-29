@@ -23,6 +23,13 @@ public:
     virtual Json volumeCreate(const std::string& name) = 0;
     virtual bool volumeDrop(const std::string& name) = 0;
     virtual Json volumeInfo(const std::string& name) = 0;
+    // ---- volume sharing grants (security plan §8) ----
+    virtual Json volumeGrantAdd(const std::string& name,
+                                const std::string& username,
+                                bool readWrite) = 0;
+    virtual bool volumeGrantRevoke(const std::string& name,
+                                   const std::string& username) = 0;
+    virtual Json volumeGrants(const std::string& name) = 0;
 
     // ---- items ----
     virtual Json itemPut(const std::string& vol, const std::string& name,

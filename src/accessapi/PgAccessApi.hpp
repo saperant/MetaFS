@@ -28,6 +28,12 @@ public:
     Json volumeCreate(const std::string& name) override;
     bool volumeDrop(const std::string& name) override;
     Json volumeInfo(const std::string& name) override;
+    // ---- volume sharing grants ----
+    Json volumeGrantAdd(const std::string& name, const std::string& username,
+                        bool readWrite) override;
+    bool volumeGrantRevoke(const std::string& name,
+                           const std::string& username) override;
+    Json volumeGrants(const std::string& name) override;
 
     // ---- items ----
     Json itemPut(const std::string& vol, const std::string& name,
