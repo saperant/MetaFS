@@ -636,6 +636,39 @@ TEST(cli_export_citations) {
     CHECK(f.run({"export"}) != 0);
 }
 
+// quota: the positional <user> argument must not be swallowed (the
+// local-mode ambient user is "local" when no user is logged in)
+TEST(cli_quota_positional_user) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/a.txt", "alpha");
+    CHECK_EQ(f.run({"put", src + "/a.txt"}), 0);
+
+    // find the ambient user in the plain `quota` output...
+    std::string out = f.runCapture({"quota"});
+    CHECK(out.find("user:") != std::string::npos);
+    CHECK(out.find("usage:") != std::string::npos);
+    CHECK(out.find("items:") != std::string::npos);
+    std::string user;
+    {
+        std::istringstream in(out);
+        std::string line;
+        while (std::getline(in, line))
+            if (line.rfind("user:", 0) == 0) {
+                user = line.substr(5);
+                while (!user.empty() && user[0] == ' ')
+                    user.erase(0, 1);
+            }
+    }
+    CHECK(!user.empty());
+
+    // ...then pass it explicitly: the positional <user> must not be
+    // swallowed (regression: argsToVector used to drop the first arg)
+    out = f.runCapture({"quota", user});
+    CHECK(out.find("user:") != std::string::npos);
+    CHECK(out.find(user) != std::string::npos);
+}
+
 // tag: is an alias for the tags key (US-19)
 TEST(cli_tag_key_alias) {
     Fixture f;

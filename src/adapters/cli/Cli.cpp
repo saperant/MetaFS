@@ -1674,7 +1674,7 @@ int Cli::cmdLogin(int argc, char** argv) {
 }
 
 int Cli::cmdQuota(int argc, char** argv) {
-    std::vector<std::string> args = argsToVector(argc, argv, 1);
+    std::vector<std::string> args = argsToVector(argc, argv, 0);
     std::string username;
     int64_t setQuota = 0;
     bool setting = false;

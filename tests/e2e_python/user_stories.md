@@ -429,9 +429,9 @@ the single-user local model (no network auth):
 | `test_playlist_workflow.py` | US-24, 35, 36, 37 | done |
 | `test_research_workflow.py` | US-26..30 | open (cite resolution needs network; gate on availability) |
 | `test_photo_geo_workflow.py` | US-31..34, 42..44 | open (Geonames data configured) |
-| `test_backup_recovery.py` | US-39, 40, 45..48 | open (no external dependencies — good next pick) |
+| `test_backup_recovery.py` | US-39, 40, 45..48 | done |
 
 The alpha acceptance bar for each persona is: its workflow suite passing
-in a single volume with `authEnabled=false`. Two of the persona suites
-(`test_research_workflow.py`, `test_photo_geo_workflow.py`) plus the
-backup suite remain.
+in a single volume with `authEnabled=false`. Two persona suites remain
+(`test_research_workflow.py`, gated on cite resolution over the
+network, and `test_photo_geo_workflow.py`, gated on Geonames data).

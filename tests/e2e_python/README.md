@@ -67,6 +67,16 @@ The tests are based on user stories documented in `user_stories.md`. Each test c
    - Full-text search over PDFs (needs `pdftotext`) and EPUBs
      (needs `unzip`); skips with a message when the tool is missing
    - Shared references visible per project via saved searches
+10. **Backup & Recovery** (`test_backup_recovery.py`, personas P5/P7):
+    - Portable offline backup with `marc` (content, tags and metadata
+      survive the archive round-trip into a fresh volume) (US-39)
+    - Integrity after restore: every `fsck` pass reports zero errors
+      (US-40)
+    - Two-machine delta sync with cross-client dedup, honest about the
+      last-writer-wins conflict model (US-45, US-46)
+    - `fsck` after a crash; trash must not count as corruption (US-47)
+    - Footprint: `fsinfo` and `quota`, including the positional
+      `<user>` argument (US-48)
 
 ## Running Tests
 
@@ -102,7 +112,8 @@ python3 test_cli_operations.py && \
   python3 test_metadata_operations.py && \
   python3 test_project_workflow.py && \
   python3 test_playlist_workflow.py && \
-  python3 test_reference_library.py
+  python3 test_reference_library.py && \
+  python3 test_backup_recovery.py
 
 # Run specific test module
 python3 -m pytest test_cli_operations.py::test_us1_add_file_via_cli -v
