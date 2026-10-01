@@ -4,6 +4,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 namespace metafs {
 
@@ -53,7 +54,11 @@ private:
     int cmdSearch(int argc, char** argv);
     int cmdLogin(int argc, char** argv);
     int cmdUsers(int argc, char** argv);
+    int cmdBusy(int argc, char** argv);
     int cmdQuota(int argc, char** argv);
+
+    // `hist key [range] [buckets]` and `find -H key:` share this
+    int printHistogram(const std::vector<std::string>& args);
 
     void printItem(const Json& meta, bool longListing, bool json,
                    const std::string& format);

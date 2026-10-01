@@ -534,6 +534,20 @@ Json smartExpressionQuery(const std::string& key, const std::string& expr) {
 }
 
 Json termToQuery(const std::string& term) {
+    // bare regular expression: /term/ or /term/i on the name
+    // (spec quickreference: mfind /term/ and mfind /term/i)
+    if (term.size() >= 2 && term[0] == '/') {
+        auto closing = term.rfind('/');
+        if (closing != std::string::npos && closing > 0) {
+            Json cond = Json::makeObject();
+            cond.set("$regex", term.substr(1, closing - 1));
+            if (closing + 1 < term.size())
+                cond.set("$options", term.substr(closing + 1));
+            Json q = Json::makeObject();
+            q.set("name", cond);
+            return q;
+        }
+    }
     // key:... or key=... or key>... etc.
     size_t sep = std::string::npos;
     for (size_t i = 0; i < term.size(); ++i) {

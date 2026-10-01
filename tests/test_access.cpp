@@ -242,6 +242,28 @@ TEST(access_histogram) {
     CHECK_EQ(h.get("values").array()[0].get("count").asInt(), int64_t(5));
 }
 
+TEST(access_histogram_auto_range) {
+    Fixture f;
+    f.access->volumeCreate(adminCtx(), "alpha");
+    // no explicit range: the histogram must span the data itself,
+    // not the old 0..1 default that dropped every real size
+    std::string small = "123456";               // 6 bytes
+    std::string big(8000, 'x');                 // 8000 bytes
+    f.access->itemPut(adminCtx(), "alpha", "0", "small.txt",
+                      reinterpret_cast<const uint8_t*>(small.data()), 6, "");
+    f.access->itemPut(adminCtx(), "alpha", "0", "big.txt",
+                      reinterpret_cast<const uint8_t*>(big.data()),
+                      static_cast<int64_t>(big.size()), "");
+    Json h = f.access->itemHistogram(adminCtx(), "alpha", "size", 0, 0, 10);
+    CHECK(h.contains("buckets"));
+    int64_t total = 0;
+    for (const auto& b : h.get("buckets").array())
+        total += b.get("count").asInt(0);
+    CHECK_EQ(total, int64_t(2));
+    CHECK(h.get("buckets").array().front().get("from").asNumber(1) <= 6.0);
+    CHECK(h.get("buckets").array().back().get("to").asNumber(0) >= 8000.0);
+}
+
 TEST(access_folder_tree) {
     Fixture f;
     f.access->volumeCreate(adminCtx(), "alpha");
@@ -331,6 +353,21 @@ TEST(term_to_query) {
     CHECK_EQ(r.get("name").get("$options").asString(), std::string("i"));
     Json gt = termToQuery("size>10MB");
     CHECK(gt.get("size").get("$gt").asNumber() > 10e6);
+}
+
+// bare regular expressions (spec: mfind /term/ and mfind /term/i)
+TEST(term_to_query_bare_regex) {
+    Json q = termToQuery("/a\\.txt/");
+    CHECK(q.get("name").isObject());
+    CHECK_EQ(q.get("name").get("$regex").asString(), std::string("a\\.txt"));
+    CHECK(!q.get("name").contains("$options"));
+    Json ci = termToQuery("/A\\.TXT/i");
+    CHECK_EQ(ci.get("name").get("$regex").asString(), std::string("A\\.TXT"));
+    CHECK_EQ(ci.get("name").get("$options").asString(), std::string("i"));
+    // a term without slashes stays a plain name match
+    Json plain = termToQuery("a.txt");
+    CHECK(plain.get("name").isString());
+    CHECK_EQ(plain.get("name").asString(), std::string("a.txt"));
 }
 
 // ---- smart dates: relative, absolute, ranges, about (spec 3.2.2 / 3.2.4) --
@@ -590,6 +627,24 @@ TEST(rpc_server_dispatch) {
     Json okResp = server.handle(okReq);
     CHECK_EQ(okResp.get("code").asString(), std::string("ok"));
     CHECK(okResp.get("result").isArray());
+}
+
+// auth.register is the first-user bootstrap: it needs no token (the RPC
+// surface behind `mfs --remote ... users register <user> <secret>`)
+TEST(rpc_server_register) {
+    Fixture f;
+    RpcServer server(f.access, f.auth, "127.0.0.1", 0);
+    Json req = Json::parse(
+        R"({"method":"auth.register","args":{"username":"bob","secret":"password123","admin":false}})");
+    Json resp = server.handle(req);
+    CHECK_EQ(resp.get("code").asString(), std::string("ok"));
+    CHECK_EQ(resp.get("result").get("admin").asBool(false), false);
+    // the registered user can log in right away
+    Json login = Json::parse(
+        R"({"method":"auth.login","args":{"username":"bob","secret":"password123"}})");
+    Json lresp = server.handle(login);
+    CHECK_EQ(lresp.get("code").asString(), std::string("ok"));
+    CHECK(!lresp.get("result").get("token").asString().empty());
 }
 
 // ---- LocalAccessApi (the C++ library entry point) --------------------------
@@ -918,6 +973,29 @@ TEST(web_ui_served_without_auth) {
     st = server.handle("GET", "/", "", "", out, ct);
     CHECK_EQ(st, 200);
     CHECK(out.find("\"status\":0") != std::string::npos);
+}
+
+// /{volume} and /{volume}/ both list the datasets (rest-api.md 2.1)
+TEST(web_datasets_route_without_trailing_slash) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+    WebServer server(api, "127.0.0.1", 0);
+    api->authRegister("alice", "password123", true);
+    api->volumeCreate("alpha");
+
+    std::string out, ct;
+    int st = server.handle("GET", "/alpha", "", "", out, ct);
+    CHECK_EQ(st, 200);
+    Json body = Json::parse(out);
+    CHECK_EQ(body.get("status").asInt(-1), int64_t(0));
+    CHECK(body.get("results").isArray());
+    // the trailing-slash form keeps working
+    st = server.handle("GET", "/alpha/", "", "", out, ct);
+    CHECK_EQ(st, 200);
 }
 
 int main() { return metatest::runAll("access & services"); }

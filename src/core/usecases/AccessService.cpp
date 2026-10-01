@@ -1162,8 +1162,26 @@ Json AccessService::itemHistogram(const AuthContext& ctx, const std::string& vol
     requireVolume(vol);
     if (buckets <= 0) buckets = 10;
     if (rangeEnd <= rangeStart) {
-        rangeStart = 0;
-        rangeEnd = 1;
+        // no explicit range: use the data's own min/max so every value
+        // lands in a bucket (mfind -H key: / hist key pick a sensible range)
+        bool any = false;
+        for (const auto& item : items_->allItems(vol, false)) {
+            checkRead(ctx, vol, item);
+            Json v = item.meta().getPath(key);
+            if (v.isNull() || v.isString()) continue;
+            double x = v.asNumber();
+            if (!any) {
+                rangeStart = rangeEnd = x;
+                any = true;
+            } else {
+                rangeStart = std::min(rangeStart, x);
+                rangeEnd = std::max(rangeEnd, x);
+            }
+        }
+        if (!any)
+            rangeStart = rangeEnd = 0;  // nothing numeric: empty buckets
+        if (rangeEnd <= rangeStart)
+            rangeEnd = rangeStart + 1;  // single distinct value: unit window
     }
     double width = (rangeEnd - rangeStart) / static_cast<double>(buckets);
     std::vector<int64_t> counts(static_cast<size_t>(buckets), 0);

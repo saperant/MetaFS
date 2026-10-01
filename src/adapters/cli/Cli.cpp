@@ -116,6 +116,22 @@ Json metaPatchFromArgs(const std::vector<std::string>& metaArgs) {
         std::string key = eq == std::string::npos ? kv : kv.substr(0, eq);
         if (eq == std::string::npos) continue;
         std::string value = kv.substr(eq + 1);
+        // --key[]=v1,v2: set an array (spec: mmeta --tags[]=red,blue)
+        if (key.size() >= 2 &&
+            key.compare(key.size() - 2, 2, "[]") == 0) {
+            std::string base = key.substr(0, key.size() - 2);
+            Json arr = Json::makeArray();
+            std::stringstream ss(value);
+            std::string cur;
+            while (std::getline(ss, cur, ',')) {
+                if (isDateKey(base))
+                    arr.push(parseSmartDateValue(cur));
+                else
+                    arr.push(parseSmartValue(cur));
+            }
+            patch.setPath(base, arr);
+            continue;
+        }
         // == : verbatim, no smart value parsing (spec 3.2.4)
         if (!value.empty() && value[0] == '=') {
             patch.setPath(key, value.substr(1));
@@ -148,11 +164,14 @@ void Cli::usage() {
            "  search save|rm|list|run <name> [query]  saved searches\n"
            "  analyze <uid>                          run semantics analysis\n"
            "  cite <uid> <doi|arxiv|isbn>           resolve citation metadata\n"
-           "  ls [-l|-j|-o fmt] [parent-uid]        list items (mls)\n"
+           "  ls [-l|-a|-j|-o fmt] [parent-uid|name...]  list items (mls);\n"
+           "    names list particular items: mls -l AA.txt\n"
            "  find <term|key:term>... [-l|-j] [--all] search, terms ANDed (mfind);\n"
            "    --all searches every volume\n"
+           "    -H key: display a histogram; -e|-ei <regex> match the name\n"
            "    location:City|city=X,dist=200km|lat=..,long=..  geo search\n"
            "  meta --key=val ... <uid>              set metadata (mmeta)\n"
+           "  meta --key[]=v1,v2 ... <uid>          set an array (e.g. tags)\n"
            "  meta --key ... <uid>                  show key\n"
            "  meta --key= ... <uid>                 remove key\n"
            "  tag +tag|-tag|=t1,t2 <uid>            manage tags (mtag)\n"
@@ -182,7 +201,8 @@ void Cli::usage() {
            "  thumb --regenerate <uid>... | --all    re-generate thumbnails\n"
            "  hist <key> [range] [buckets]          histogram (mfind -H)\n"        "  agg <pipeline-json|@file>              aggregation pipeline\n"
            "  login <username>                     authenticate (network)\n"
-           "  users                                 list users\n"
+           "  users register <user> <secret> [--admin] create a user (network)\n"
+           "  busy format                           empty the volume (metabusy)\n"
            "  quota [<user>] [--set <size>|unlimited] per-user usage and quota\n";
 }
 
@@ -275,6 +295,8 @@ int Cli::run(int argc, char** argv) {
                                            cargs.data());
         if (cmd == "users") return cmdUsers(static_cast<int>(cargs.size()),
                                             cargs.data());
+        if (cmd == "busy") return cmdBusy(static_cast<int>(cargs.size()),
+                                          cargs.data());
         if (cmd == "quota") return cmdQuota(static_cast<int>(cargs.size()),
                                             cargs.data());
     } catch (const Error& e) {
@@ -440,9 +462,39 @@ int Cli::cmdLs(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
     bool longListing = hasFlag(args, "-l");
     bool json = hasFlag(args, "-j");
+    // mls -la: list all details — same listing, more detail
+    if (hasFlag(args, "-a")) longListing = true;
     std::string format = optValue(args, "-o");
-    std::string parent = args.empty() ? "0" : args[0];
+    std::string parent = "0";
+    std::vector<std::string> names;
+    if (!args.empty()) {
+        // First positional is a parent uid ("0" or an existing item);
+        // anything else is an item name (mls -l AA.txt lists particular
+        // items in the current folder)
+        bool isUid = args[0] == "0";
+        if (!isUid) {
+            try {
+                api_->itemMeta(volume_, args[0]);
+                isUid = true;
+            } catch (const Error&) {
+            }
+        }
+        if (isUid) {
+            parent = args[0];
+            names.assign(args.begin() + 1, args.end());
+        } else {
+            names = args;
+        }
+    }
     Json items = api_->itemList(volume_, parent);
+    if (!names.empty()) {
+        Json filtered = Json::makeArray();
+        for (const auto& item : items.array())
+            if (std::find(names.begin(), names.end(),
+                          item.get("name").asString()) != names.end())
+                filtered.push(item);
+        items = filtered;
+    }
     printItems(items, longListing, json, format);
     return 0;
 }
@@ -453,6 +505,19 @@ int Cli::cmdFind(int argc, char** argv) {
     bool json = hasFlag(args, "-j");
     bool allVolumes = hasFlag(args, "--all");
     std::string format = optValue(args, "-o");
+    // mfind -H key: display a histogram instead of the hits
+    if (hasFlag(args, "-H")) return printHistogram(args);
+    // mfind -e term / -ei term: regular expression (optionally
+    // case-insensitive) over the item name
+    bool regexCI = hasFlag(args, "-ei");
+    bool regex = hasFlag(args, "-e") || regexCI;
+    if (regex) {
+        if (args.empty()) {
+            std::cerr << "find -e <regex>\n";
+            return 1;
+        }
+        args[0] = "/" + args[0] + "/" + (regexCI ? "i" : "");
+    }
     if (args.empty()) {
         std::cerr << "find <term|key:term> [term...] [--all]\n";
         return 1;
@@ -518,7 +583,8 @@ int Cli::cmdFind(int argc, char** argv) {
         printItems(hits, longListing, json, format);
         return 0;
     }
-    if (hits.size() == 0 && query.isObject() && query.contains("name")) {
+    if (hits.size() == 0 && query.isObject() && query.contains("name") &&
+        query.get("name").isString()) {
         // single bare term, no name match: fall back to full text search
         // like upstream mfind does by default (per volume for --all)
         Json ftsAll = Json::makeArray();
@@ -1373,12 +1439,23 @@ int Cli::cmdSearch(int argc, char** argv) {
     return 1;
 }
 int Cli::cmdHist(int argc, char** argv) {
-    auto args = argsToVector(argc, argv, 0);
+    return printHistogram(argsToVector(argc, argv, 0));
+}
+
+// Shared by `hist key [range] [buckets]` and `find -H key:` (mfind -H).
+int Cli::printHistogram(const std::vector<std::string>& args) {
     if (args.empty()) {
         std::cerr << "hist <key> [rangeStart..rangeEnd] [buckets]\n";
         return 1;
     }
     std::string key = args[0];
+    // `hist key:` / `mfind -H key:` — the trailing ':' marks the key to
+    // aggregate (spec quickreference); strip it so getPath() works.
+    if (!key.empty() && key.back() == ':') key.pop_back();
+    if (key.empty()) {
+        std::cerr << "hist <key> [rangeStart..rangeEnd] [buckets]\n";
+        return 1;
+    }
     double start = 0, end = 0;
     int64_t buckets = 10;
     if (args.size() > 1) {
@@ -1388,9 +1465,20 @@ int Cli::cmdHist(int argc, char** argv) {
             Json b = parseSmartValue(args[1].substr(pos + 2));
             start = a.asNumber(0);
             end = b.asNumber(0);
+        } else {
+            // `hist key 20`: bucket count without an explicit range
+            try {
+                buckets = std::stoll(args[1]);
+            } catch (...) {
+            }
         }
     }
-    if (args.size() > 2) buckets = std::stoll(args[2]);
+    if (args.size() > 2) {
+        try {
+            buckets = std::stoll(args[2]);
+        } catch (...) {
+        }
+    }
     Json h = api_->itemHistogram(volume_, key, start, end, buckets);
     std::cout << h.dumpPretty();
     return 0;
@@ -1454,12 +1542,40 @@ int Cli::cmdQuota(int argc, char** argv) {
 }
 
 int Cli::cmdUsers(int argc, char** argv) {
-    (void)argc;
-    (void)argv;
-    Json vols = api_->volumesList();
-    (void)vols;
-    std::cerr << "user listing requires network mode (mfs --remote ...)\n";
+    auto args = argsToVector(argc, argv, 0);
+    if (!args.empty() && args[0] == "register") {
+        if (args.size() < 3) {
+            std::cerr << "users register <username> <secret> [--admin]\n";
+            return 1;
+        }
+        bool admin = hasFlag(args, "--admin");
+        Json result = api_->authRegister(args[1], args[2], admin);
+        std::cout << result.dumpPretty();
+        return 0;
+    }
+    std::cerr << "users register <username> <secret> [--admin]\n";
     return 1;
+}
+
+int Cli::cmdBusy(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty() || args[0] != "format") {
+        std::cerr << "busy format                            empty the volume "
+                     "(metabusy)\n";
+        return 1;
+    }
+    // Empty the volume through the regular trash+purge path: move
+    // everything to trash, then purge the trash entirely.
+    Json root = api_->itemList(volume_, "0");
+    std::vector<std::string> topUids;
+    for (const auto& it : root.array())
+        topUids.push_back(it.get("uid").asString());
+    for (const auto& uid : topUids) rmTree(volume_, uid);
+    Json trash = api_->itemTrash(volume_);
+    for (const auto& it : trash.array())
+        api_->itemPurge(volume_, it.get("uid").asString());
+    std::cout << "volume <" << volume_ << "> emptied\n";
+    return 0;
 }
 
 } // namespace metafs
