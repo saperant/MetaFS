@@ -387,47 +387,139 @@ public:
                  const std::string& mime) const override {
         (void)mime;
         Json patch = Json::makeObject();
-        if (size < 10 || std::memcmp(data, "ID3", 3) != 0) return patch;
-        uint8_t verMajor = data[3];
-        // syncsafe size (28 bits)
-        size_t tagSize = (size_t(data[6]) & 0x7F) << 21 |
-                         (size_t(data[7]) & 0x7F) << 14 |
-                         (size_t(data[8]) & 0x7F) << 7 |
-                         (size_t(data[9]) & 0x7F);
-        size_t bodyEnd = std::min(size, size_t(10) + tagSize);
-        size_t pos = 10;
-        while (pos + 10 <= bodyEnd) {
-            const uint8_t* f = data + pos;
-            if (f[0] == 0x00) break;  // padding
-            char id[5] = {(char)f[0], (char)f[1], (char)f[2], (char)f[3], 0};
-            size_t fsize;
-            if (verMajor >= 4) {  // syncsafe
-                fsize = (size_t(f[4]) & 0x7F) << 21 |
-                        (size_t(f[5]) & 0x7F) << 14 |
-                        (size_t(f[6]) & 0x7F) << 7 | (size_t(f[7]) & 0x7F);
-            } else {  // v2.3: plain big-endian
-                fsize = (size_t(f[4]) << 24) | (size_t(f[5]) << 16) |
-                        (size_t(f[6]) << 8) | size_t(f[7]);
+        size_t audioStart = 0;
+        if (size >= 10 && std::memcmp(data, "ID3", 3) == 0) {
+            uint8_t verMajor = data[3];
+            // syncsafe size (28 bits)
+            size_t tagSize = (size_t(data[6]) & 0x7F) << 21 |
+                             (size_t(data[7]) & 0x7F) << 14 |
+                             (size_t(data[8]) & 0x7F) << 7 |
+                             (size_t(data[9]) & 0x7F);
+            size_t bodyEnd = std::min(size, size_t(10) + tagSize);
+            size_t pos = 10;
+            while (pos + 10 <= bodyEnd) {
+                const uint8_t* f = data + pos;
+                if (f[0] == 0x00) break;  // padding
+                char id[5] = {(char)f[0], (char)f[1], (char)f[2],
+                              (char)f[3], 0};
+                size_t fsize;
+                if (verMajor >= 4) {  // syncsafe
+                    fsize = (size_t(f[4]) & 0x7F) << 21 |
+                            (size_t(f[5]) & 0x7F) << 14 |
+                            (size_t(f[6]) & 0x7F) << 7 | size_t(f[7]);
+                } else {  // v2.3: plain big-endian
+                    fsize = (size_t(f[4]) << 24) | (size_t(f[5]) << 16) |
+                            (size_t(f[6]) << 8) | size_t(f[7]);
+                }
+                if (fsize == 0 || pos + 10 + fsize > bodyEnd) break;
+                if (id[0] == 'T' && fsize >= 2) {
+                    std::string value = id3Text(f + 10, fsize);
+                    std::string key;
+                    if (std::strcmp(id, "TIT2") == 0) key = "title";
+                    else if (std::strcmp(id, "TPE1") == 0) key = "artist";
+                    else if (std::strcmp(id, "TALB") == 0) key = "album";
+                    else if (std::strcmp(id, "TDRC") == 0 ||
+                             std::strcmp(id, "TYER") == 0)
+                        key = "year";
+                    else if (std::strcmp(id, "TCON") == 0) key = "genre";
+                    else if (std::strcmp(id, "TRCK") == 0) key = "track";
+                    if (!key.empty() && !value.empty()) patch.set(key, value);
+                }
+                pos += 10 + fsize;
             }
-            if (fsize == 0 || pos + 10 + fsize > bodyEnd) break;
-            if (id[0] == 'T' && fsize >= 2) {
-                std::string value = id3Text(f + 10, fsize);
-                std::string key;
-                if (std::strcmp(id, "TIT2") == 0) key = "title";
-                else if (std::strcmp(id, "TPE1") == 0) key = "artist";
-                else if (std::strcmp(id, "TALB") == 0) key = "album";
-                else if (std::strcmp(id, "TDRC") == 0 || std::strcmp(id, "TYER") == 0)
-                    key = "year";
-                else if (std::strcmp(id, "TCON") == 0) key = "genre";
-                else if (std::strcmp(id, "TRCK") == 0) key = "track";
-                if (!key.empty() && !value.empty()) patch.set(key, value);
-            }
-            pos += 10 + fsize;
+            audioStart = bodyEnd;
         }
+        estimateDuration(patch, data, size, audioStart);
         return patch;
     }
 
 private:
+    static uint32_t be32(const uint8_t* d) {
+        return (uint32_t(d[0]) << 24) | (uint32_t(d[1]) << 16) |
+               (uint32_t(d[2]) << 8) | uint32_t(d[3]);
+    }
+
+    // MPEG audio bitrate in kbps by version (3 = MPEG1, 2 = MPEG2,
+    // 0 = MPEG2.5), layer (1 = III, 2 = II, 3 = I) and bitrate index
+    static int mpegBitrateKbps(int version, int layer, int index) {
+        static const int kV1L1[15] = {0,   32,  64,  96,  128, 160, 192,
+                                      224, 256, 288, 320, 352, 384, 416,
+                                      448};
+        static const int kV1L2[15] = {0,   32,  48,  56,  64,  80,  96,
+                                      112, 128, 160, 192, 224, 256, 320,
+                                      384};
+        static const int kV1L3[15] = {0,   32,  40,  48,  56,  64,  80,
+                                      96,  112, 128, 160, 192, 224, 256,
+                                      320};
+        static const int kV2L1[15] = {0,   32,  48,  56,  64,  80,  96,
+                                      112, 128, 144, 160, 176, 192, 224,
+                                      256};
+        static const int kV2L23[15] = {0,   8,   16,  24,  32,  40,  48,
+                                      56,  64,  80,  96,  112, 128, 144,
+                                      160};
+        const int* table =
+            version == 3 ? (layer == 3 ? kV1L1
+                                      : (layer == 2 ? kV1L2 : kV1L3))
+                         : (layer == 3 ? kV2L1 : kV2L23);
+        return table[index];
+    }
+
+    static int mpegSampleRateHz(int version, int index) {
+        static const int kV1[3] = {44100, 48000, 32000};
+        static const int kV2[3] = {22050, 24000, 16000};
+        static const int kV25[3] = {11025, 12000, 8000};
+        return (version == 3 ? kV1 : (version == 2 ? kV2 : kV25))[index];
+    }
+
+    // duration in seconds from the first MPEG audio frame (US-24): a
+    // Xing/Info VBR header gives the exact frame count, otherwise the
+    // duration is estimated as audio bytes * 8 / bitrate (CBR)
+    static void estimateDuration(Json& patch, const uint8_t* d, size_t n,
+                                 size_t audioStart) {
+        size_t limit = std::min(n, audioStart + 8192);
+        for (size_t pos = audioStart; pos + 4 <= limit; ++pos) {
+            if (d[pos] != 0xFF || (d[pos + 1] & 0xE0) != 0xE0) continue;
+            int version = (d[pos + 1] >> 3) & 0x3;
+            int layer = (d[pos + 1] >> 1) & 0x3;
+            if (version == 1 || layer == 0) continue;  // reserved
+            int bitrateIdx = (d[pos + 2] >> 4) & 0xF;
+            int rateIdx = (d[pos + 2] >> 2) & 0x3;
+            if (bitrateIdx == 0 || bitrateIdx == 15 || rateIdx == 3)
+                continue;
+            int bitrate = mpegBitrateKbps(version, layer, bitrateIdx);
+            int sampleRate = mpegSampleRateHz(version, rateIdx);
+            if (bitrate <= 0 || sampleRate <= 0) continue;
+            bool v1 = version == 3;
+            int samplesPerFrame =
+                layer == 3 ? 384 : (layer == 2 ? 1152 : (v1 ? 1152 : 576));
+            if (layer == 1) {  // Layer III: look for a Xing/Info header
+                bool mono = (d[pos + 3] >> 6) == 0x3;
+                size_t side =
+                    v1 ? (mono ? size_t(17) : size_t(32))
+                       : (mono ? size_t(9) : size_t(17));
+                size_t xing = pos + 4 + side;
+                if (xing + 12 <= n &&
+                    (std::memcmp(d + xing, "Xing", 4) == 0 ||
+                     std::memcmp(d + xing, "Info", 4) == 0) &&
+                    (be32(d + xing + 4) & 0x1) != 0) {  // frames present
+                    uint32_t frames = be32(d + xing + 8);
+                    if (frames > 0) {
+                        patch.set("duration",
+                                  static_cast<double>(frames) *
+                                      samplesPerFrame / sampleRate);
+                        return;
+                    }
+                }
+            }
+            if (n > audioStart) {
+                double payloadBytes = static_cast<double>(n - audioStart);
+                patch.set("duration",
+                          payloadBytes * 8.0 / (bitrate * 1000.0));
+            }
+            return;
+        }
+    }
+
     static std::string id3Text(const uint8_t* f, size_t n) {
         if (n < 1) return "";
         uint8_t enc = f[0];

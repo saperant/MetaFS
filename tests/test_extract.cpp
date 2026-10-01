@@ -165,6 +165,29 @@ std::vector<uint8_t> exifJpegBytes(int width, int height, int orientation,
     return d;
 }
 
+// A raw MPEG1 Layer III stream: 128 kbps, 44.1 kHz, stereo. With
+// xingFrames > 0 an "Info" VBR header carrying that frame count is
+// placed after the side info of the first frame.
+std::vector<uint8_t> mp3AudioBytes(size_t totalBytes, uint32_t xingFrames) {
+    std::vector<uint8_t> d{0xFF, 0xFB, 0x90, 0x00};
+    if (xingFrames > 0) {
+        d.resize(4 + 32, 0x00);  // side info (stereo: 32 bytes)
+        const char* tag = "Info";
+        for (int i = 0; i < 4; ++i)
+            d.push_back(static_cast<uint8_t>(tag[i]));
+        auto be32 = [&](uint32_t v) {
+            d.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+            d.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+            d.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+            d.push_back(static_cast<uint8_t>(v & 0xFF));
+        };
+        be32(0x1);  // flags: frames field present
+        be32(xingFrames);
+    }
+    if (d.size() < totalBytes) d.resize(totalBytes, 0x00);
+    return d;
+}
+
 std::vector<uint8_t> id3Bytes(const std::string& title,
                               const std::string& artist,
                               const std::string& album) {
@@ -276,10 +299,46 @@ TEST(extractor_mp3_id3_tags) {
     CHECK_EQ(patch.get("artist").asString(""), std::string("The Artist"));
     CHECK_EQ(patch.get("album").asString(""), std::string("Album X"));
 
-    // no ID3 tag: empty patch
-    std::vector<uint8_t> raw{0xFF, 0xFB, 0x90, 0x00};
+    // no ID3 tag: the audio frames still yield a duration
+    std::vector<uint8_t> raw = mp3AudioBytes(0, 0);  // 2s of MPEG1 Layer III
     Json none = ex->extract(raw.data(), raw.size(), "audio/mpeg");
-    CHECK_EQ(none.size(), size_t(0));
+    CHECK_EQ(none.size(), size_t(1));
+    CHECK(none.get("duration").isNumber());
+}
+
+TEST(extractor_mp3_duration) {
+    auto ex = extract::makeAudioExtractor();
+
+    // CBR estimate: MPEG1 Layer III at 128 kbps, 2 seconds of audio
+    std::vector<uint8_t> cbr = mp3AudioBytes(32000, 0);
+    Json patch = ex->extract(cbr.data(), cbr.size(), "audio/mpeg");
+    CHECK_EQ(patch.get("duration").asNumber(-1), 2.0);
+
+    // VBR: a Xing header carries the exact frame count
+    std::vector<uint8_t> vbr = mp3AudioBytes(417, 100);  // frames field
+    patch = ex->extract(vbr.data(), vbr.size(), "audio/mpeg");
+    // 100 frames * 1152 samples / 44100 Hz
+    CHECK(patch.get("duration").asNumber(-1) > 2.61);
+    CHECK(patch.get("duration").asNumber(-1) < 2.62);
+
+    // empty and junk content: no duration, no throw
+    std::vector<uint8_t> junk{0x00, 0x01, 0x02, 0x03};
+    Json bad = ex->extract(junk.data(), junk.size(), "audio/mpeg");
+    CHECK_EQ(bad.size(), size_t(0));
+
+    // duration is searchable: audio.duration ends up in the metadata and
+    // range queries match it (60s at 128 kbps = 960000 bytes)
+    Fixture f;
+    Json meta = f.put("long.mp3", mp3AudioBytes(960000, 0), "audio/mpeg");
+    (void)meta;
+    Json q = Json::makeObject();
+    Json cond = Json::makeObject();
+    cond.set("$gte", 59.0);
+    cond.set("$lte", 61.0);
+    q.set("audio.duration", cond);
+    Json hits = f.access->itemFind(adminCtx(), "v", q, "", false, 0, -1);
+    CHECK_EQ(hits.size(), size_t(1));
+    CHECK_EQ(hits.array()[0].get("name").asString(), std::string("long.mp3"));
 }
 
 TEST(extractor_pdf_page_count) {
