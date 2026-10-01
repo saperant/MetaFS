@@ -1,9 +1,11 @@
 #include "TestMain.hpp"
 
 #include "adapters/localstorage/LocalStorage.hpp"
+#include "adapters/opensslcrypto/OpenSslCrypto.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "core/usecases/AccessService.hpp"
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -30,7 +32,8 @@ struct Fixture {
         : root(mkTempDir()),
           sqlite(std::make_shared<db::SqliteDatabase>(root + "/t.db")),
           storage(std::make_shared<storage::LocalStorage>(root + "/store")) {
-        access = std::make_shared<AccessService>(sqlite, sqlite, storage);
+        access = std::make_shared<AccessService>(
+            sqlite, sqlite, storage, std::make_shared<crypto::OpenSslCrypto>());
         ctx.username = "admin";
         ctx.isAdmin = true;
         access->volumeCreate(ctx, "v");
@@ -220,5 +223,92 @@ TEST(agg_respects_read_permissions) {
 }
 
 }  // namespace
+
+TEST(agg_arithmetic_and_string_expressions) {
+    Fixture f;
+    f.put("a.txt", "aaa");  // size 3
+    Json pipeline = Json::parse(R"([
+        {"$project": {
+            "name": "$name",
+            "diff": {"$subtract": [{"$literal": 10}, "$size"]},
+            "prod": {"$multiply": [{"$literal": 2}, "$size"]},
+            "quot": {"$divide": [{"$literal": 12}, {"$literal": 4}]},
+            "low":  {"$toLower": "$name"},
+            "up":   {"$toUpper": {"$literal": "abc"}},
+            "cat":  {"$concat": [{"$literal": "x"}, "$name"]}
+        }}
+    ])");
+    Json out = f.access->itemAggregate(f.ctx, "v", pipeline);
+    CHECK_EQ(out.size(), size_t(1));
+    Json row = out.array()[0];
+    CHECK_EQ(row.get("name").asString(), std::string("a.txt"));
+    CHECK_EQ(row.get("diff").asNumber(0), 7.0);
+    CHECK_EQ(row.get("prod").asNumber(0), 6.0);
+    CHECK_EQ(row.get("quot").asNumber(0), 3.0);
+    CHECK_EQ(row.get("low").asString(), std::string("a.txt"));
+    CHECK_EQ(row.get("up").asString(), std::string("ABC"));
+    CHECK_EQ(row.get("cat").asString(), std::string("xa.txt"));
+
+    // $divide by zero is rejected
+    bool threw = false;
+    Json bad = Json::parse(
+        R"([{"$project": {"q": {"$divide": [{"$literal": 1}, {"$literal": 0}]}}}])");
+    try {
+        f.access->itemAggregate(f.ctx, "v", bad);
+    } catch (const Error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+TEST(agg_sample_stage) {
+    Fixture f;
+    // distinct content per file: uids are content hashes, so identical
+    // content would collapse into a single item
+    for (int i = 0; i < 5; ++i)
+        f.put("f" + std::to_string(i) + ".txt", "x" + std::to_string(i));
+    Json some = f.access->itemAggregate(f.ctx, "v", Json::parse(R"([{"$sample": 3}])"));
+    CHECK_EQ(some.size(), size_t(3));
+    // a sample larger than the set keeps everything
+    Json all = f.access->itemAggregate(f.ctx, "v", Json::parse(R"([{"$sample": 50}])"));
+    CHECK_EQ(all.size(), size_t(5));
+}
+
+TEST(agg_fsck_reports_data_and_hash_errors) {
+    Fixture f;
+    std::string uid1 = f.put("one.txt", "one");
+    f.put("two.txt", "two");
+    // remove one content object behind the volume's back: the data pass
+    // must report each missing object
+    Json meta1 = f.access->itemMeta(f.ctx, "v", uid1);
+    CHECK(f.storage->remove("v", meta1.get("hash").asString()));
+    Json report = f.access->fsck(f.ctx, "v", {"data"});
+    CHECK(report.contains("errors"));
+    CHECK_EQ(report.get("errors").size(), size_t(1));
+    CHECK_EQ(report.get("errors").array()[0].get("pass").asString(),
+              std::string("data"));
+    // corrupt the other object: the hash pass reports the mismatch
+    Json meta2;
+    Json listed = f.access->itemList(f.ctx, "v", "0");
+    for (const auto& it : listed.array())
+        if (it.get("name").asString() == "two.txt") meta2 = it;
+    std::string hash = meta2.get("hash").asString();
+    std::string objectPath = f.root + "/store/v/data/" + hash.substr(0, 2) +
+                             "/" + hash.substr(2, 2) + "/" + hash;
+    {
+        std::FILE* fp = std::fopen(objectPath.c_str(), "wb");
+        CHECK(fp != nullptr);
+        std::fputs("corrupted", fp);
+        std::fclose(fp);
+    }
+    Json hashReport = f.access->fsck(f.ctx, "v", {"hash"});
+    CHECK(hashReport.contains("errors"));
+    CHECK_EQ(hashReport.get("errors").size(), size_t(1));
+    CHECK_EQ(hashReport.get("errors").array()[0].get("pass").asString(),
+              std::string("hash"));
+    // both passes together accumulate two errors in one report
+    Json both = f.access->fsck(f.ctx, "v", {"data", "hash"});
+    CHECK_EQ(both.get("errors").size(), size_t(2));
+}
 
 int main() { return metatest::runAll("aggregate"); }

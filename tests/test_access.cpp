@@ -11,10 +11,16 @@
 #include "adapters/web/WebServer.hpp"
 #include "adapters/thumbs/BuiltInThumbs.hpp"
 #include "core/entities/Item.hpp"
+#include "adapters/extractors/BuiltInExtractors.hpp"
 #include "core/usecases/AccessService.hpp"
+#include "core/usecases/ArchiveService.hpp"
 #include "core/usecases/AuthService.hpp"
+#include "core/usecases/ExtractionService.hpp"
+#include "core/usecases/ThumbService.hpp"
 
 #include <unistd.h>
+
+#include <cstdio>
 
 #include <cstdlib>
 #include <string>
@@ -40,13 +46,13 @@ AuthContext adminCtx() {
 struct Fixture {
     std::string root;
     std::shared_ptr<db::SqliteDatabase> sqlite;
+    std::shared_ptr<storage::LocalStorage> storage;
     std::shared_ptr<AccessService> access;
     std::shared_ptr<AuthService> auth;
 
     Fixture() : root(mkTempDir()) {
         sqlite = std::make_shared<db::SqliteDatabase>(root + "/test.db");
-        auto storage =
-            std::make_shared<storage::LocalStorage>(root + "/store");
+        storage = std::make_shared<storage::LocalStorage>(root + "/store");
         auto crypto = std::make_shared<crypto::OpenSslCrypto>();
         access = std::make_shared<AccessService>(sqlite, sqlite, storage, crypto);
         auto authenticator =
@@ -996,6 +1002,220 @@ TEST(web_datasets_route_without_trailing_slash) {
     // the trailing-slash form keeps working
     st = server.handle("GET", "/alpha/", "", "", out, ct);
     CHECK_EQ(st, 200);
+}
+
+// itemCopy duplicates content and folders; itemRename validates names
+TEST(access_item_copy_and_rename_validation) {
+    Fixture f;
+    f.access->volumeCreate(adminCtx(), "alpha");
+    std::string content = "copy me";
+    Json item = f.access->itemPut(
+        adminCtx(), "alpha", "0", "orig.txt",
+        reinterpret_cast<const uint8_t*>(content.data()), 7, "");
+    // file copy keeps the content and mime type
+    Json copied = f.access->itemCopy(adminCtx(), "alpha",
+                                     item.get("uid").asString(), "dupe.txt",
+                                     "");
+    CHECK_EQ(copied.get("name").asString(), std::string("dupe.txt"));
+    CHECK_EQ(copied.get("size").asInt(0), int64_t(7));
+    CHECK_EQ(copied.get("mime").asString(), std::string("text/plain"));
+    // folder copy creates a fresh empty folder
+    Json folder =
+        f.access->itemPutFolder(adminCtx(), "alpha", "0", "docs");
+    Json folderCopy = f.access->itemCopy(adminCtx(), "alpha",
+                                         folder.get("uid").asString(),
+                                         "docs2", "");
+    CHECK_EQ(folderCopy.get("type").asString(), std::string("folder"));
+
+    // rename validation: empty, "." and ".." are rejected
+    std::string uid = copied.get("uid").asString();
+    for (const char* bad : {"", ".", ".."}) {
+        bool threw = false;
+        try {
+            f.access->itemRename(adminCtx(), "alpha", uid, bad);
+        } catch (const Error&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+    Json renamed = f.access->itemRename(adminCtx(), "alpha", uid,
+                                        "final.txt");
+    CHECK_EQ(renamed.get("name").asString(), std::string("final.txt"));
+}
+
+TEST(access_fsinfo_totals) {
+    Fixture f;
+    f.access->volumeCreate(adminCtx(), "alpha");
+    std::string a = "aaa", b = "bb";
+    f.access->itemPut(adminCtx(), "alpha", "0", "a.txt",
+                      reinterpret_cast<const uint8_t*>(a.data()), 3, "");
+    f.access->itemPut(adminCtx(), "alpha", "0", "b.txt",
+                      reinterpret_cast<const uint8_t*>(b.data()), 2, "");
+    f.access->itemPutFolder(adminCtx(), "alpha", "0", "docs");
+    Json info = f.access->fsinfo(adminCtx(), "alpha");
+    CHECK_EQ(info.get("total_size").asInt(0), int64_t(5));
+    CHECK_EQ(info.get("folders").asInt(0), int64_t(1));
+}
+
+// every RPC method answers "ok" (or a documented error) for a happy path
+TEST(rpc_dispatch_full_surface) {
+    Fixture f;
+    // the sweep exercises grants, quotas, thumbnails, extraction and
+    // archives: attach those services to the fixture's volume service
+    f.access->setUserRepository(f.sqlite);
+    f.access->setThumbService(std::make_shared<ThumbService>(
+        f.sqlite, f.storage, thumb::makeBuiltInThumbGenerator(), 16));
+    auto extraction = std::make_shared<ExtractionService>(f.sqlite, f.storage);
+    for (auto& ex : extract::makeBuiltInExtractors())
+        extraction->registerExtractor(ex);
+    f.access->setExtractionService(extraction);
+    f.access->setArchiveService(
+        std::make_shared<ArchiveService>(f.sqlite, f.storage));
+    f.auth->registerUser("alice", "password123", true);
+    RpcServer server(f.access, f.auth, "127.0.0.1", 0);
+    auto call = [&server](const std::string& method, const Json& args) {
+        Json req = Json::makeObject();
+        req.set("method", method);
+        req.set("args", args);
+        return server.handle(req);
+    };
+    // login for the session token
+    Json login = call("auth.login",
+                      Json::parse(R"({"username":"alice","secret":"password123"})"));
+    CHECK_EQ(login.get("code").asString(), std::string("ok"));
+    std::string token = login.get("result").get("token").asString();
+    CHECK(!token.empty());
+    // convenience: args with token pre-filled
+    auto arg = [&](const std::string& json) {
+        Json a = Json::parse(json);
+        a.set("token", token);
+        return a;
+    };
+    auto ok = [&](const std::string& method, const std::string& json) {
+        Json resp = call(method, arg(json));
+        if (resp.get("code").asString() != "ok")
+            std::fprintf(stderr, "RPC %s -> %s\n", method.c_str(),
+                         resp.dump().c_str());
+        CHECK_EQ(resp.get("code").asString(), std::string("ok"));
+        return resp.get("result");
+    };
+
+    // bob needs to exist before he can receive a grant
+    Json regBob = call("auth.register",
+                       Json::parse(R"({"username":"bob","secret":"password123","admin":false})"));
+    CHECK_EQ(regBob.get("code").asString(), std::string("ok"));
+
+    // volume lifecycle and sharing
+    ok("volume.create", R"({"name":"rpcvol"})");
+    ok("volumes.list", "{}");
+    ok("volume.info", R"({"name":"rpcvol"})");
+    ok("volume.grantAdd", R"({"name":"rpcvol","username":"bob","readWrite":true})");
+    ok("volume.grants", R"({"name":"rpcvol"})");
+    ok("volume.grantRevoke", R"({"name":"rpcvol","username":"bob"})");
+    ok("volume.indexAdd", R"({"name":"rpcvol","key":"year"})");
+    ok("volume.indexList", R"({"name":"rpcvol"})");
+    ok("volume.indexDrop", R"({"name":"rpcvol","key":"year"})");
+
+    // items
+    Json item = ok("item.putData", R"({"vol":"rpcvol","name":"rpc.txt","parent":"0","data_b64":"aGVsbG8="})");
+    CHECK_EQ(item.get("size").asInt(0), int64_t(5));
+    std::string uid = item.get("uid").asString();
+    Json fetched = ok("item.getContent", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
+    CHECK_EQ(fetched.asString(), std::string("aGVsbG8="));
+    ok("item.meta", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
+    ok("item.metaSet", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\",\"patch\":{\"year\":2024},\"remove\":[]}");
+    ok("item.list", R"({"vol":"rpcvol","parent":"0"})");
+    ok("item.find", R"({"vol":"rpcvol","query":{"year":2024}})");
+    ok("item.fts", R"({"vol":"rpcvol","term":"hello"})");
+    ok("item.histogram", R"({"vol":"rpcvol","key":"size"})");
+    ok("item.aggregate", R"({"vol":"rpcvol","pipeline":[{"$match":{"year":2024}}]})");
+    Json folder = ok("item.mkdir", R"({"vol":"rpcvol","parent":"0","name":"docs"})");
+    Json copy = ok("item.copy", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\",\"newName\":\"copy.txt\",\"newParent\":\"\"}");
+    ok("item.move", "{\"vol\":\"rpcvol\",\"uid\":\"" + copy.get("uid").asString() + "\",\"newParent\":\"" + folder.get("uid").asString() + "\"}");
+    ok("item.rename", "{\"vol\":\"rpcvol\",\"uid\":\"" + copy.get("uid").asString() + "\",\"newName\":\"moved.txt\"}");
+    ok("item.versions", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
+    ok("item.duplicates", R"({"vol":"rpcvol"})");
+    ok("item.trigger", R"({"vol":"rpcvol"})");
+
+    // saved searches
+    ok("search.save", R"({"vol":"rpcvol","name":"twenty","query":{"year":2024},"sort":"","descending":false})");
+    ok("search.list", R"({"vol":"rpcvol"})");
+    ok("search.run", R"({"vol":"rpcvol","name":"twenty","skip":0,"limit":10})");
+    ok("search.delete", R"({"vol":"rpcvol","name":"twenty"})");
+
+    // a text item has no thumbnail: the RPC reports {ok:false}, not an error
+    Json thumb = ok("item.thumb", "{\"vol\":\"rpcvol\",\"uid\":\"" + copy.get("uid").asString() + "\"}");
+    CHECK_EQ(thumb.get("ok").asBool(true), false);
+
+    // trash cycle and purge
+    Json trashed = ok("item.rm", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
+    (void)trashed;
+    ok("item.trash", R"({"vol":"rpcvol"})");
+    ok("item.undelete", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
+    ok("item.purge", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
+
+    // maintenance, extraction, thumbnails, archives
+    ok("fsck", R"({"vol":"rpcvol","passes":["data","metadata"]})");
+    ok("fsinfo", R"({"vol":"rpcvol"})");
+    ok("item.extract", R"({"vol":"rpcvol","all":true,"uids":[]})");
+    ok("item.thumbs", R"({"vol":"rpcvol","all":true,"uids":[]})");
+    ok("triggers.report", "{}");
+    std::string arc = mkTempDir() + "/rpc.marc";
+    Json created = ok("archive.create", "{\"vol\":\"rpcvol\",\"path\":\"" + arc + "\",\"uids\":[],\"verbose\":false}");
+    (void)created;
+    ok("archive.toc", "{\"path\":\"" + arc + "\"}");
+    ok("archive.extract", "{\"vol\":\"rpcvol\",\"path\":\"" + arc + "\",\"parent\":\"0\"}");
+
+    // quota and auth lifecycle
+    ok("user.quota", R"({"username":"alice"})");
+    ok("user.quotaSet", R"({"username":"alice","quota":1000000})");
+    Json verified = ok("auth.verify", "{\"token\":\"" + token + "\"}");
+    (void)verified;
+    Json loggedOut = ok("auth.logout", "{\"token\":\"" + token + "\"}");
+    CHECK_EQ(loggedOut.asBool(false), true);
+    // after logout the token no longer authorizes
+    Json denied = call("volumes.list", arg("{}"));
+    CHECK_EQ(denied.get("code").asString(), std::string("auth_required"));
+}
+
+// LocalAccessApi with authEnabled: register/login/verify/logout plus the
+// quota and grant surfaces through the library entry point
+TEST(local_access_api_auth_mode) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+
+    Json reg = api->authRegister("carol", "password123", true);
+    CHECK_EQ(reg.get("admin").asBool(false), true);
+    Json login = api->authLogin("carol", "password123");
+    std::string token = login.get("token").asString();
+    CHECK(!token.empty());
+    Json verified = api->authVerify(token);
+    CHECK_EQ(verified.get("username").asString(), std::string("carol"));
+    CHECK_EQ(verified.get("admin").asBool(false), true);
+
+    // volumes and sharing through the library API (dave must exist)
+    api->authRegister("dave", "password123", false);
+    api->volumeCreate("authvol");
+    Json grants = api->volumeGrantAdd("authvol", "dave", true);
+    CHECK(grants.isArray() || grants.isObject());
+    Json grantList = api->volumeGrants("authvol");
+    CHECK(grantList.isArray());
+    CHECK_EQ(grantList.size(), size_t(1));
+    CHECK(api->volumeGrantRevoke("authvol", "dave"));
+
+    // quota reporting and limits
+    Json quota = api->userQuota("carol");
+    CHECK_EQ(quota.get("user").asString(), std::string("carol"));
+    Json set = api->userQuotaSet("carol", 1000);
+    CHECK_EQ(set.get("quota").asInt(-1), int64_t(1000));
+
+    CHECK(api->authLogout(token));
+    // a second logout of the same token fails
+    CHECK(!api->authLogout(token));
 }
 
 int main() { return metatest::runAll("access & services"); }

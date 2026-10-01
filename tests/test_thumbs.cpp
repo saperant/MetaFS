@@ -486,4 +486,33 @@ TEST(thumb_non_admin_denied) {
     CHECK(threw);
 }
 
+TEST(thumb_volume_report_and_regeneration) {
+    Fixture f;
+    Json pngMeta = f.put("photo.png", makePng(40, 20), "image/png");
+    std::string uid = pngMeta.get("uid").asString();
+    Json txtMeta = f.put("note.txt", {'h', 'i'}, "text/plain");
+
+    // unsupported mime is skipped, unknown uids land in the error report
+    Json report = f.thumbs->thumbVolumeItems(
+        "v", false, {uid, txtMeta.get("uid").asString(), "nosuchuid"});
+    CHECK_EQ(report.get("thumbnailed").asInt(0), int64_t(1));
+    CHECK_EQ(report.get("skipped").asInt(0), int64_t(1));
+    Json errors = report.get("errors");
+    CHECK_EQ(errors.size(), size_t(1));
+    CHECK_EQ(errors.array()[0].get("uid").asString(), std::string("nosuchuid"));
+    CHECK_EQ(errors.array()[0].get("error").asString(),
+             std::string("no such item"));
+
+    // regeneration replaces a stale thumb.hash with the fresh one
+    Json patch = Json::makeObject();
+    patch.setPath("thumb.hash",
+                  Json(std::string(64, 'f')));
+    f.access->itemMetaSet(adminCtx(), "v", uid, patch, {});
+    Json again = f.thumbs->thumbVolumeItems("v", false, {uid});
+    CHECK_EQ(again.get("thumbnailed").asInt(0), int64_t(1));
+    Json meta = f.access->itemMeta(adminCtx(), "v", uid);
+    CHECK(meta.getPath("thumb.hash").asString() != std::string(64, 'f'));
+    CHECK(meta.getPath("thumb.hash").isString());
+}
+
 int main() { return metatest::runAll("thumbnails"); }

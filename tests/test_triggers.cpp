@@ -43,6 +43,18 @@ struct ThrowingTrigger : public trigger::Trigger {
     }
 };
 
+// Only reacts to the "mounted" volume event (exercises event filtering).
+struct MountedOnlyTrigger : public trigger::Trigger {
+    std::string name() const override { return "mounted-only"; }
+    std::vector<std::string> events() const override { return {"mounted"}; }
+    void fire(const std::string& event, const Json& context) override {
+        seen.push_back(event);
+        vol = context.get("vol").asString();
+    }
+    std::vector<std::string> seen;
+    std::string vol;
+};
+
 struct Fixture {
     std::string root;
     std::shared_ptr<db::SqliteDatabase> sqlite;
@@ -234,6 +246,38 @@ TEST(trigger_localapi_wires_config) {
     Json list = api->triggersReport();
     CHECK_EQ(list.size(), size_t(1));
     CHECK_EQ(list.array()[0].get("name").asString(), std::string("hook"));
+}
+
+TEST(trigger_volume_events_fire_with_context) {
+    TriggerService service;
+    auto recorder = std::make_shared<RecordingTrigger>();
+    service.registerTrigger(recorder);
+    service.registerTrigger(std::make_shared<ThrowingTrigger>());
+    auto mountedOnly = std::make_shared<MountedOnlyTrigger>();
+    service.registerTrigger(mountedOnly);
+
+    Json errors = Json::makeArray();
+    // recorder and thrower want every event; mounted-only filters by name
+    int fired = service.fireVolumeEvent("mounted", "beta", &errors);
+    CHECK_EQ(fired, int(3));
+    CHECK_EQ(recorder->seen.back(), std::string("mounted"));
+    CHECK_EQ(recorder->contexts.back().get("vol").asString(),
+             std::string("beta"));
+    CHECK_EQ(mountedOnly->seen.size(), size_t(1));
+    CHECK_EQ(mountedOnly->seen[0], std::string("mounted"));
+    CHECK_EQ(mountedOnly->vol, std::string("beta"));
+    // the throwing trigger is isolated and reported once
+    CHECK_EQ(errors.size(), size_t(1));
+    CHECK_EQ(errors.array()[0].get("trigger").asString(),
+             std::string("thrower"));
+    CHECK_EQ(errors.array()[0].get("error").asString(), std::string("boom"));
+    // an unlisted event does not reach the filtered trigger
+    fired = service.fireVolumeEvent("dropped", "beta", &errors);
+    CHECK_EQ(fired, int(2));
+    CHECK_EQ(mountedOnly->seen.size(), size_t(1));
+    CHECK_EQ(mountedOnly->seen[0], std::string("mounted"));
+    // errorsOut may be null
+    CHECK_EQ(service.fireVolumeEvent("dropped", "beta", nullptr), 2);
 }
 
 int main() { return metatest::runAll("triggers"); }

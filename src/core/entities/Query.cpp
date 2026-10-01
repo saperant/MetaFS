@@ -117,9 +117,10 @@ bool Query::matchOperator(const std::string& op, const Json& cond,
         return std::regex_search(s, re);
     }
     if (op == "$in") {
-        if (!cond.isArray())
+        Json list = cond.get("$in");
+        if (!list.isArray())
             throw Error(Errc::Query, "$in requires an array");
-        for (const auto& e : cond.array())
+        for (const auto& e : list.array())
             if (equalValues(value, e)) return true;
         return false;
     }
