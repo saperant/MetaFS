@@ -103,7 +103,12 @@ Linux, following Clean Architecture.
 
 ## Out of scope (documented, not implemented yet)
 
-* Handler/trigger plugin system, semantic feeds, marc archive format,
-  Elasticsearch/MongoDB backends, thumbnails, Geonames lookup. The ports
-  (Database, Storage, Access, Auth) are designed so these can be added
-  without core changes.
+* Elasticsearch/MongoDB backends, MariaDB adapter, LDAP authenticator,
+  and the MetaFS::Cloud distributed services. The ports (Database,
+  Storage, Access, Auth) are designed so these can be added without core
+  changes.
+
+Previously listed here but since implemented: the trigger system
+(`src/adapters/triggers`), semantic analysis (`analyze`/`search`),
+citation resolution (`cite`), marc archives (`marc`), thumbnails
+(`thumb`), and the Geonames lookup (`src/adapters/geo`).
