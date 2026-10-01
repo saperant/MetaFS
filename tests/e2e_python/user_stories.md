@@ -431,11 +431,10 @@ the single-user local model (no network auth):
 | `test_project_workflow.py` | US-19, 20, 21, 22, 25 + the fork/WAL daemonized-mount regression | done |
 | `test_reference_library.py` | US-23 + saved-search project views | done (needs pdftotext/unzip installed; skips otherwise) |
 | `test_playlist_workflow.py` | US-24, 35, 36, 37 | done |
-| `test_research_workflow.py` | US-26..30 | open (cite resolution needs network; gate on availability) |
-| `test_photo_geo_workflow.py` | US-31..34, 42..44 | open (Geonames data configured) |
+| `test_research_workflow.py` | US-26..30 | done (citation resolution runs against a stub command, no network needed) |
+| `test_photo_geo_workflow.py` | US-31..34, 42..44 | done (Geonames fallback table; a cities500 dump only extends coverage) |
 | `test_backup_recovery.py` | US-39, 40, 45..48 | done |
 
 The alpha acceptance bar for each persona is: its workflow suite passing
-in a single volume with `authEnabled=false`. Two persona suites remain
-(`test_research_workflow.py`, gated on cite resolution over the
-network, and `test_photo_geo_workflow.py`, gated on Geonames data).
+in a single volume with `authEnabled=false`. All seven workflow suites
+are written and green — the alpha e2e bar is met.

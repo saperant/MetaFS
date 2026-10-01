@@ -78,6 +78,23 @@ The tests are based on user stories documented in `user_stories.md`. Each test c
     - Footprint: `fsinfo` and `quota`, including the positional
       `<user>` argument (US-48)
 
+11. **Research Workflow** (`test_research_workflow.py`, persona P2):
+    - Citation metadata from an identifier via the admin citation
+      command, pointed at a stub here so the suite needs no network
+      (US-26)
+    - BibTeX (imports straight into Zotero) and CSL JSON export (US-27)
+    - Symmetric related papers, saved literature searches that track
+      the growing library, and single-copy imports (US-28, US-29, US-30)
+
+12. **Photo & Geo Workflow** (`test_photo_geo_workflow.py`, P3/P6):
+    - Image dimensions extracted and queryable with smart ranges;
+      histograms over captured keys (US-31, US-34)
+    - Thumbnail export as a decodable PNG (US-33)
+    - Geo tagging by city name against the Geonames fallback table,
+      place and region queries, geo-tagged notes, trip timeline via
+      `hist otime` and relative-time smart values (US-32, US-42,
+      US-43, US-44)
+
 ## Running Tests
 
 ### Prerequisites
@@ -113,7 +130,9 @@ python3 test_cli_operations.py && \
   python3 test_project_workflow.py && \
   python3 test_playlist_workflow.py && \
   python3 test_reference_library.py && \
-  python3 test_backup_recovery.py
+  python3 test_backup_recovery.py && \
+  python3 test_research_workflow.py && \
+  python3 test_photo_geo_workflow.py
 
 # Run specific test module
 python3 -m pytest test_cli_operations.py::test_us1_add_file_via_cli -v
