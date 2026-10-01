@@ -85,6 +85,10 @@ public:
                        int64_t buckets) override;
     Json itemAggregate(const std::string& vol,
                        const Json& pipeline) override;
+    Json itemAnalyze(const std::string& vol,
+                     const std::string& uid) override;
+    Json itemCite(const std::string& vol, const std::string& uid,
+                  const std::string& identifier) override;
     Json itemRename(const std::string& vol, const std::string& uid,
                     const std::string& newName) override;
     Json itemMove(const std::string& vol, const std::string& uid,
@@ -100,6 +104,12 @@ public:
     Json itemExportCitation(const std::string& vol,
                             const std::vector<std::string>& uids,
                             const std::string& format) override;
+    Json itemCollect(const std::string& vol, const std::string& uid,
+                     const std::vector<std::string>& targets) override;
+    Json itemUncollect(const std::string& vol, const std::string& uid,
+                       const std::vector<std::string>& targets) override;
+    Json itemCollection(const std::string& vol,
+                        const std::string& uid) override;
     Json itemMkdir(const std::string& vol, const std::string& name,
                    const std::string& parentUid) override;
 
@@ -115,11 +125,11 @@ public:
     bool itemThumb(const std::string& vol, const std::string& uid,
                    const std::function<void(const uint8_t*, int64_t)>& sink) override;
     Json archiveCreate(const std::string& vol, const std::string& path,
-                       const std::vector<std::string>& uids,
-                       bool verbose) override;
+                       const std::vector<std::string>& uids, bool verbose,
+                       bool compressed) override;
     Json archiveAdd(const std::string& vol, const std::string& path,
-                    const std::vector<std::string>& uids,
-                    bool verbose) override;
+                    const std::vector<std::string>& uids, bool verbose,
+                    bool compressed) override;
     Json archiveToc(const std::string& path) override;
     Json archiveExtract(const std::string& vol, const std::string& path,
                         const std::string& parentUid) override;

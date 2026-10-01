@@ -748,3 +748,5 @@ void PostgresDatabase::pruneSessions(double now) {
     std::string sql = "DELETE FROM sessions WHERE expires_at < " + std::to_string(now);
     exec(sql.c_str());
 }
+
+}  // namespace metafs::db

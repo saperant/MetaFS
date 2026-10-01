@@ -236,6 +236,33 @@ Json PgAccessApi::itemAggregate(const std::string& vol, const Json& pipeline) {
     return access_->itemAggregate(ambientContext(), vol, pipeline);
 }
 
+Json PgAccessApi::itemAnalyze(const std::string& vol,
+                              const std::string& uid) {
+    return access_->itemAnalyze(ambientContext(), vol, uid);
+}
+
+Json PgAccessApi::itemCite(const std::string& vol, const std::string& uid,
+                           const std::string& identifier) {
+    return access_->itemCite(ambientContext(), vol, uid, identifier);
+}
+
+Json PgAccessApi::itemCollect(const std::string& vol,
+                              const std::string& uid,
+                              const std::vector<std::string>& targets) {
+    return access_->itemCollect(ambientContext(), vol, uid, targets);
+}
+
+Json PgAccessApi::itemUncollect(const std::string& vol,
+                                 const std::string& uid,
+                                 const std::vector<std::string>& targets) {
+    return access_->itemUncollect(ambientContext(), vol, uid, targets);
+}
+
+Json PgAccessApi::itemCollection(const std::string& vol,
+                                 const std::string& uid) {
+    return access_->itemCollection(ambientContext(), vol, uid);
+}
+
 Json PgAccessApi::itemRename(const std::string& vol, const std::string& uid,
                             const std::string& newName) {
     return access_->itemRename(ambientContext(), vol, uid, newName);
@@ -275,7 +302,7 @@ Json PgAccessApi::itemExportCitation(const std::string& vol,
 
 Json PgAccessApi::itemMkdir(const std::string& vol, const std::string& name,
                            const std::string& parentUid) {
-    return access_->itemMkdir(ambientContext(), vol, parentUid, name);
+    return access_->itemPutFolder(ambientContext(), vol, parentUid, name);
 }
 
 // ---- maintenance ----
@@ -306,14 +333,16 @@ bool PgAccessApi::itemThumb(
 Json PgAccessApi::archiveCreate(const std::string& vol,
                                 const std::string& path,
                                 const std::vector<std::string>& uids,
-                                bool verbose) {
-    return access_->archiveCreate(ambientContext(), vol, path, uids, verbose);
+                                bool verbose, bool compressed) {
+    return access_->archiveCreate(ambientContext(), vol, path, uids, verbose,
+                                  compressed);
 }
 Json PgAccessApi::archiveAdd(const std::string& vol,
                              const std::string& path,
                              const std::vector<std::string>& uids,
-                             bool verbose) {
-    return access_->archiveAdd(ambientContext(), vol, path, uids, verbose);
+                             bool verbose, bool compressed) {
+    return access_->archiveAdd(ambientContext(), vol, path, uids, verbose,
+                               compressed);
 }
 Json PgAccessApi::archiveToc(const std::string& path) {
     return access_->archiveToc(ambientContext(), path);
@@ -340,9 +369,10 @@ Json PgAccessApi::itemThumbs(const std::string& vol, bool all,
 Json PgAccessApi::authRegister(const std::string& username,
                              const std::string& secret, bool admin) {
     if (!authEnabled_) {
-        throw Error(Errc::NotImpl, "auth not enabled");
+        throw Error(Errc::Invalid, "auth not enabled in local mode "
+                                   "(the OS user is the user)");
     }
-    return auth_->authRegister(username, secret, admin);
+    return auth_->registerUser(username, secret, admin);
 }
 
 Json PgAccessApi::userQuota(const std::string& username) {
@@ -356,21 +386,22 @@ Json PgAccessApi::userQuotaSet(const std::string& username, int64_t quota) {
 Json PgAccessApi::authLogin(const std::string& username,
                            const std::string& secret) {
     if (!authEnabled_) {
-        throw Error(Errc::NotImpl, "auth not enabled");
+        throw Error(Errc::Invalid, "auth not enabled in local mode "
+                                   "(the OS user is the user)");
     }
-    return auth_->authLogin(username, secret);
+    return auth_->login(username, secret);
 }
 
 bool PgAccessApi::authLogout(const std::string& token) {
     if (!authEnabled_) return false;
-    return auth_->authLogout(token);
+    return auth_->logout(token);
 }
 
 Json PgAccessApi::authVerify(const std::string& token) {
     if (!authEnabled_) {
-        throw Error(Errc::NotImpl, "auth not enabled");
+        throw Error(Errc::AuthRequired, "auth not enabled in local mode");
     }
-    return auth_->authVerify(token);
+    return auth_->verify(token);
 }
 
 } // namespace metafs
