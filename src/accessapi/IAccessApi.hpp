@@ -62,7 +62,8 @@ public:
     virtual Json itemMeta(const std::string& vol, const std::string& uid) = 0;
     virtual Json itemMetaSet(const std::string& vol, const std::string& uid,
                              const Json& patch,
-                             const std::vector<std::string>& removeKeys) = 0;
+                             const std::vector<std::string>& removeKeys,
+                             int64_t expectVersion) = 0;
     virtual Json itemList(const std::string& vol,
                           const std::string& parentUid) = 0;
     virtual Json itemFind(const std::string& vol, const Json& query,
@@ -94,6 +95,12 @@ public:
     // the configured provider and merge citation.* metadata.
     virtual Json itemCite(const std::string& vol, const std::string& uid,
                           const std::string& identifier) = 0;
+    // Citation interchange export (milestone 7): "csl" or "bibtex" from
+    // the citation.* metadata of the given items. Returns
+    // {"format", "count", "output"}.
+    virtual Json itemExportCitation(
+        const std::string& vol, const std::vector<std::string>& uids,
+        const std::string& format) = 0;
     virtual Json itemRename(const std::string& vol, const std::string& uid,
                             const std::string& newName) = 0;
     virtual Json itemMove(const std::string& vol, const std::string& uid,
@@ -101,6 +108,16 @@ public:
     // Version chains: revisions of a name, newest first (see personas P1 #8).
     virtual Json itemVersions(const std::string& vol,
                               const std::string& uid) = 0;
+    // ---- related items (milestone 7) ----
+    // Symmetric links stored in the "related" key on both items; see
+    // AccessService. relate/unrelate return the item's metadata,
+    // related returns an array of the linked items' metadata.
+    virtual Json itemRelate(const std::string& vol, const std::string& uid,
+                           const std::vector<std::string>& targets) = 0;
+    virtual Json itemUnrelate(const std::string& vol, const std::string& uid,
+                              const std::vector<std::string>& targets) = 0;
+    virtual Json itemRelated(const std::string& vol,
+                             const std::string& uid) = 0;
     virtual Json itemMkdir(const std::string& vol, const std::string& name,
                            const std::string& parentUid) = 0;
 

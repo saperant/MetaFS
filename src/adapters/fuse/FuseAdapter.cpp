@@ -142,60 +142,7 @@ int fuse_truncate(const char* path, off_t size, struct fuse_file_info*) {
 }
 
 int fuse_release(const char* path, struct fuse_file_info*) {
-    auto* a = g_adapter;
-    std::string p = path;
-    auto pos = p.rfind('/');
-    // basename: "/a" and "a" both name "a" (a leading slash must not end
-    // up in the item name — it breaks lookups and readdir)
-    std::string name =
-        pos == std::string::npos ? p : p.substr(pos + 1);
-    std::string dirPath =
-        (pos == std::string::npos || pos == 0) ? "/" : p.substr(0, pos);
-    auto parentOf = [a](const std::string& dp) -> std::string {
-        return (dp == "/" || dp.empty()) ? "0" : a->uidForPath(dp);
-    };
-    std::lock_guard<std::recursive_mutex> lock(a->mtx);
-    try {
-        // write buffers are keyed by path (new file) or by uid (rewrite)
-        auto it = a->writeBuffers_.find(p);
-        bool byPath = it != a->writeBuffers_.end();
-        if (!byPath) {
-            std::string uid;
-            try {
-                uid = a->uidForPath(path);
-            } catch (const Error&) {
-            }
-            if (!uid.empty()) it = a->writeBuffers_.find(uid);
-        }
-        bool stored = false;
-        if (it != a->writeBuffers_.end()) {
-            std::string parent = parentOf(dirPath);
-            if (!byPath) {
-                // rewrite of a materialized item: keep its name/parent
-                Json meta = a->metaForPath(path);
-                name = meta.get("name").asString();
-                parent = meta.get("parent").asString("0");
-            }
-            a->api->itemPutData(a->volume, name, parent, it->second.data(),
-                                it->second.size());
-            a->writeBuffers_.erase(it);
-            stored = true;
-        } else if (a->pendingFiles_.erase(p) > 0) {
-            // no data was written: materialize the mknod'ed file (touch)
-            a->api->itemPutData(a->volume, name, parentOf(dirPath), "", 0);
-            stored = true;
-        }
-        if (stored) {
-            // the item exists now: not pending anymore, and the put may
-            // have replaced the live revision, making the cached
-            // path -> uid mapping stale
-            a->pendingFiles_.erase(p);
-            a->dropPathCache(p);
-        }
-        return 0;
-    } catch (const Error& e) {
-        return e.posixCode();
-    }
+    return g_adapter->release(path);
 }
 
 int fuse_rename(const char* from, const char* to, unsigned int) {
@@ -337,6 +284,62 @@ int FuseAdapter::writeFile(const std::string& path, const char* buf,
             if (pos + size > buffer.size()) buffer.resize(pos + size);
             return static_cast<int>(size);
         }
+        return e.posixCode();
+    }
+}
+
+int FuseAdapter::release(const std::string& path) {
+    std::string p = path;
+    auto pos = p.rfind('/');
+    // basename: "/a" and "a" both name "a" (a leading slash must not end
+    // up in the item name — it breaks lookups and readdir)
+    std::string name =
+        pos == std::string::npos ? p : p.substr(pos + 1);
+    std::string dirPath =
+        (pos == std::string::npos || pos == 0) ? "/" : p.substr(0, pos);
+    auto parentOf = [this](const std::string& dp) -> std::string {
+        return (dp == "/" || dp.empty()) ? "0" : uidForPath(dp);
+    };
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    try {
+        // write buffers are keyed by path (new file) or by uid (rewrite)
+        auto it = writeBuffers_.find(p);
+        bool byPath = it != writeBuffers_.end();
+        if (!byPath) {
+            std::string uid;
+            try {
+                uid = uidForPath(path);
+            } catch (const Error&) {
+            }
+            if (!uid.empty()) it = writeBuffers_.find(uid);
+        }
+        bool stored = false;
+        if (it != writeBuffers_.end()) {
+            std::string parent = parentOf(dirPath);
+            if (!byPath) {
+                // rewrite of a materialized item: keep its name/parent
+                Json meta = metaForPath(path);
+                name = meta.get("name").asString();
+                parent = meta.get("parent").asString("0");
+            }
+            api->itemPutData(volume, name, parent, it->second.data(),
+                             it->second.size());
+            writeBuffers_.erase(it);
+            stored = true;
+        } else if (pendingFiles_.erase(p) > 0) {
+            // no data was written: materialize the mknod'ed file (touch)
+            api->itemPutData(volume, name, parentOf(dirPath), "", 0);
+            stored = true;
+        }
+        if (stored) {
+            // the item exists now: not pending anymore, and the put may
+            // have replaced the live revision, making the cached
+            // path -> uid mapping stale
+            pendingFiles_.erase(p);
+            dropPathCache(p);
+        }
+        return 0;
+    } catch (const Error& e) {
         return e.posixCode();
     }
 }

@@ -210,8 +210,10 @@ Json LocalAccessApi::itemMeta(const std::string& vol, const std::string& uid) {
 
 Json LocalAccessApi::itemMetaSet(const std::string& vol,
                                  const std::string& uid, const Json& patch,
-                                 const std::vector<std::string>& removeKeys) {
-    return access_->itemMetaSet(ambientContext(), vol, uid, patch, removeKeys);
+                                 const std::vector<std::string>& removeKeys,
+                                 int64_t expectVersion) {
+    return access_->itemMetaSet(ambientContext(), vol, uid, patch, removeKeys,
+                                expectVersion);
 }
 
 Json LocalAccessApi::itemList(const std::string& vol,
@@ -275,6 +277,12 @@ Json LocalAccessApi::itemCite(const std::string& vol, const std::string& uid,
     return access_->itemCite(ambientContext(), vol, uid, identifier);
 }
 
+Json LocalAccessApi::itemExportCitation(const std::string& vol,
+                                        const std::vector<std::string>& uids,
+                                        const std::string& format) {
+    return access_->itemExportCitation(ambientContext(), vol, uids, format);
+}
+
 Json LocalAccessApi::itemAggregate(const std::string& vol, const Json& pipeline) {
     return access_->itemAggregate(ambientContext(), vol, pipeline);
 }
@@ -292,6 +300,22 @@ Json LocalAccessApi::itemMove(const std::string& vol, const std::string& uid,
 Json LocalAccessApi::itemVersions(const std::string& vol,
                                    const std::string& uid) {
     return access_->itemVersions(ambientContext(), vol, uid);
+}
+
+Json LocalAccessApi::itemRelate(const std::string& vol, const std::string& uid,
+                                const std::vector<std::string>& targets) {
+    return access_->itemRelate(ambientContext(), vol, uid, targets);
+}
+
+Json LocalAccessApi::itemUnrelate(const std::string& vol,
+                                  const std::string& uid,
+                                  const std::vector<std::string>& targets) {
+    return access_->itemUnrelate(ambientContext(), vol, uid, targets);
+}
+
+Json LocalAccessApi::itemRelated(const std::string& vol,
+                                 const std::string& uid) {
+    return access_->itemRelated(ambientContext(), vol, uid);
 }
 
 Json LocalAccessApi::itemMkdir(const std::string& vol, const std::string& name,

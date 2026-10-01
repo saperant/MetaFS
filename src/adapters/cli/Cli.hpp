@@ -32,6 +32,9 @@ private:
     int cmdCp(int argc, char** argv);
     int cmdDup(int argc, char** argv);
     int cmdVersions(int argc, char** argv);
+    int cmdRelate(int argc, char** argv);
+    int cmdUnrelate(int argc, char** argv);
+    int cmdRelated(int argc, char** argv);
     int cmdMkdir(int argc, char** argv);
     int cmdFsck(int argc, char** argv);
     int cmdFsinfo(int argc, char** argv);
@@ -51,6 +54,7 @@ private:
     int cmdAgg(int argc, char** argv);
     int cmdAnalyze(int argc, char** argv);
     int cmdCite(int argc, char** argv);
+    int cmdExport(int argc, char** argv);
     int cmdSearch(int argc, char** argv);
     int cmdLogin(int argc, char** argv);
     int cmdUsers(int argc, char** argv);

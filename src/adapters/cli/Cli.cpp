@@ -164,6 +164,8 @@ void Cli::usage() {
            "  search save|rm|list|run <name> [query]  saved searches\n"
            "  analyze <uid>                          run semantics analysis\n"
            "  cite <uid> <doi|arxiv|isbn>           resolve citation metadata\n"
+           "  export <uid>... [--format bibtex|csl]  export citations (BibTeX\n"
+           "    imports straight into Zotero; csl is CSL JSON)\n"
            "  ls [-l|-a|-j|-o fmt] [parent-uid|name...]  list items (mls);\n"
            "    names list particular items: mls -l AA.txt\n"
            "  find <term|key:term>... [-l|-j] [--all] search, terms ANDed (mfind);\n"
@@ -174,6 +176,10 @@ void Cli::usage() {
            "  meta --key[]=v1,v2 ... <uid>          set an array (e.g. tags)\n"
            "  meta --key ... <uid>                  show key\n"
            "  meta --key= ... <uid>                 remove key\n"
+           "  meta --expect-version=N ... <uid>     fail on version mismatch\n"
+           "  relate <uid> <uid>...                 link items symmetrically\n"
+           "  unrelate <uid> <uid>...               remove links\n"
+           "  related <uid> [-l|-j]                 list related items\n"
            "  tag +tag|-tag|=t1,t2 <uid>            manage tags (mtag)\n"
            "  put <src-path> [name] [--parent <uid>] import a file into the "
            "volume\n"           "  put -r <dir> [--parent <uid>]       import a directory tree "
@@ -267,6 +273,13 @@ int Cli::run(int argc, char** argv) {
         if (cmd == "versions")
             return cmdVersions(static_cast<int>(cargs.size()),
                                cargs.data());
+        if (cmd == "relate") return cmdRelate(static_cast<int>(cargs.size()),
+                                              cargs.data());
+        if (cmd == "unrelate")
+            return cmdUnrelate(static_cast<int>(cargs.size()),
+                               cargs.data());
+        if (cmd == "related") return cmdRelated(static_cast<int>(cargs.size()),
+                                                cargs.data());
         if (cmd == "mkdir") return cmdMkdir(static_cast<int>(cargs.size()),
                                             cargs.data());
         if (cmd == "fsck") return cmdFsck(static_cast<int>(cargs.size()),
@@ -289,6 +302,8 @@ int Cli::run(int argc, char** argv) {
                                                cargs.data());
         if (cmd == "cite") return cmdCite(static_cast<int>(cargs.size()),
                                          cargs.data());
+        if (cmd == "export") return cmdExport(static_cast<int>(cargs.size()),
+                                              cargs.data());
         if (cmd == "search") return cmdSearch(static_cast<int>(cargs.size()),
                                              cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
@@ -608,6 +623,24 @@ int Cli::cmdMeta(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
     bool longListing = hasFlag(args, "-l");
     bool json = hasFlag(args, "-j");
+    // optimistic concurrency (milestone 7): --expect-version=N fails with
+    // "conflict" when the item's version is not exactly N
+    int64_t expectVersion = 0;
+    {
+        std::string v = optValue(args, "--expect-version");
+        if (!v.empty()) {
+            try {
+                expectVersion = std::stoll(v);
+            } catch (const std::exception&) {
+                std::cerr << "meta: invalid --expect-version: " << v << "\n";
+                return 1;
+            }
+            if (expectVersion <= 0) {
+                std::cerr << "meta: --expect-version must be positive\n";
+                return 1;
+            }
+        }
+    }
     std::string uid;
     std::vector<std::string> metaArgs;
     for (const auto& a : args) {
@@ -630,7 +663,8 @@ int Cli::cmdMeta(int argc, char** argv) {
     }
     bool hasPatch = patch.size() > 0 || !removeKeys.empty();
     if (hasPatch) {
-        Json meta = api_->itemMetaSet(volume_, uid, patch, removeKeys);
+        Json meta =
+            api_->itemMetaSet(volume_, uid, patch, removeKeys, expectVersion);
         printItem(meta, longListing || !removeKeys.empty(), json, "");
         return 0;
     }
@@ -689,7 +723,7 @@ int Cli::cmdTag(int argc, char** argv) {
         Json arr = Json::makeArray();
         for (const auto& t : current) arr.push(t);
         if (arr.size() > 0) patch.set("tags", arr);
-        Json updated = api_->itemMetaSet(volume_, uid, patch, {});
+        Json updated = api_->itemMetaSet(volume_, uid, patch, {}, 0);
         std::cout << "tags:";
         Json newTags = updated.get("tags");
         if (newTags.isArray())
@@ -874,7 +908,7 @@ int Cli::syncTree(const std::string& srcDir, const std::string& parentIn,
                 Json patch = Json::makeObject();
                 patch.set("mtime", static_cast<double>(es.st_mtime));
                 api_->itemMetaSet(volume_, meta.get("uid").asString(), patch,
-                                  {});
+                                  {}, 0);
                 ++s.files;
                 s.bytes += es.st_size;
             }
@@ -1111,6 +1145,48 @@ int Cli::cmdVersions(int argc, char** argv) {
         std::cout << "\n";
     }
     std::cout << "total " << revs.size() << " revisions\n";
+    return 0;
+}
+
+int Cli::cmdRelate(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.size() < 2) {
+        std::cerr << "relate <uid> <uid>...\n";
+        return 1;
+    }
+    std::string uid = args[0];
+    std::vector<std::string> targets(args.begin() + 1, args.end());
+    api_->itemRelate(volume_, uid, targets);
+    std::cout << "related " << targets.size() << " item(s) to " << uid
+              << "\n";
+    return 0;
+}
+
+int Cli::cmdUnrelate(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.size() < 2) {
+        std::cerr << "unrelate <uid> <uid>...\n";
+        return 1;
+    }
+    std::string uid = args[0];
+    std::vector<std::string> targets(args.begin() + 1, args.end());
+    api_->itemUnrelate(volume_, uid, targets);
+    std::cout << "unrelated " << targets.size() << " item(s) from " << uid
+              << "\n";
+    return 0;
+}
+
+int Cli::cmdRelated(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "related <uid> [-j]\n";
+        return 1;
+    }
+    bool json = hasFlag(args, "-j");
+    bool longListing = hasFlag(args, "-l");
+    Json items = api_->itemRelated(volume_, args[0]);
+    printItems(items, longListing, json, "");
+    if (!json) std::cout << "total " << items.size() << " related\n";
     return 0;
 }
 
@@ -1380,6 +1456,23 @@ int Cli::cmdCite(int argc, char** argv) {
     }
     Json out = api_->itemCite(volume_, args[0], args[1]);
     std::cout << out.dumpPretty();
+    return 0;
+}
+
+int Cli::cmdExport(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    // citation interchange (milestone 7): bibtex (default) or csl
+    std::string format = optValue(args, "--format", "bibtex");
+    if (format != "bibtex" && format != "csl") {
+        std::cerr << "export: --format must be bibtex or csl\n";
+        return 1;
+    }
+    if (args.empty()) {
+        std::cerr << "export <uid>... [--format bibtex|csl]\n";
+        return 1;
+    }
+    Json out = api_->itemExportCitation(volume_, args, format);
+    std::cout << out.get("output").asString("");
     return 0;
 }
 

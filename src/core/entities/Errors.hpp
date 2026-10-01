@@ -18,6 +18,7 @@ enum class Errc {
     NotFound = 9,
     Io = 10,
     Query = 11,
+    Conflict = 12,
 };
 
 class Error : public std::runtime_error {
@@ -38,6 +39,7 @@ public:
         case Errc::Invalid:
         case Errc::Query: return -22;   // -EINVAL
         case Errc::TooLarge: return -75; // -EOVERFLOW
+        case Errc::Conflict: return -11; // -EAGAIN (stale write)
         case Errc::Io: return -5;        // -EIO
         default: return -5;
         }
@@ -57,6 +59,7 @@ public:
         case Errc::NotFound: return "not_found";
         case Errc::Io: return "io";
         case Errc::Query: return "query";
+        case Errc::Conflict: return "conflict";
         }
         return "unknown";
     }

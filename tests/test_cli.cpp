@@ -203,7 +203,8 @@ TEST(cli_sync_delta_skips_unchanged_files) {
     CHECK_EQ(f.run({"sync", "-r", src}), 0);
     Json root = f.api->itemList("v", "0");
     CHECK_EQ(root.size(), size_t(2));
-    // modify b.txt: only b.txt is re-uploaded (version bumps)
+    // modify b.txt: only b.txt is re-uploaded (content revision 3 — it was
+    // already at 2 after the first sync — plus the mtime meta write)
     writeFile(src + "/b.txt", "bravo v2");
     setMtime(src + "/b.txt", 1000000200);
     CHECK_EQ(f.run({"sync", "-r", src}), 0);
@@ -211,13 +212,13 @@ TEST(cli_sync_delta_skips_unchanged_files) {
     for (const auto& it : root.array()) {
         if (it.get("name").asString() == "b.txt") {
             Json meta = f.api->itemMeta("v", it.get("uid").asString());
-            CHECK_EQ(meta.get("version").asInt(1), 2);
+            CHECK_EQ(meta.get("version").asInt(1), 4);
             CHECK_EQ(meta.get("size").asInt(0), 8);
             CHECK_EQ(meta.get("mtime").asInt(0), 1000000200);
         }
         if (it.get("name").asString() == "a.txt") {
             Json meta = f.api->itemMeta("v", it.get("uid").asString());
-            CHECK_EQ(meta.get("version").asInt(1), 1);
+            CHECK_EQ(meta.get("version").asInt(1), 2);
         }
     }
     // sync without -r prints usage and fails
@@ -526,6 +527,113 @@ TEST(cli_users_register_local_mode) {
     Fixture f;
     CHECK(f.run({"users", "register", "alice", "password123"}) != 0);
     CHECK(f.run({"users", "register"}) != 0);
+}
+
+// relate/unrelate/related (milestone 7): symmetric links via the CLI
+TEST(cli_related_commands) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/a.txt", "alpha");
+    writeFile(src + "/b.txt", "bravo");
+    CHECK_EQ(f.run({"put", src + "/a.txt"}), 0);
+    CHECK_EQ(f.run({"put", src + "/b.txt"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string aUid, bUid;
+    for (const auto& it : listed.array()) {
+        if (it.get("name").asString() == "a.txt") aUid = it.get("uid").asString();
+        if (it.get("name").asString() == "b.txt") bUid = it.get("uid").asString();
+    }
+    CHECK(!aUid.empty());
+    CHECK(!bUid.empty());
+
+    CHECK_EQ(f.run({"relate", aUid, bUid}), 0);
+    // symmetric: b's metadata lists a
+    Json bMeta = f.api->itemMeta("v", bUid);
+    CHECK_EQ(bMeta.get("related").array()[0].asString(), aUid);
+
+    std::string out = f.runCapture({"related", aUid});
+    CHECK(out.find("b.txt") != std::string::npos);
+
+    CHECK_EQ(f.run({"unrelate", aUid, bUid}), 0);
+    CHECK(f.api->itemMeta("v", aUid).get("related").isNull());
+    CHECK(f.api->itemMeta("v", bUid).get("related").isNull());
+
+    // unrelating a non-existing link fails
+    CHECK(f.run({"unrelate", aUid, bUid}) != 0);
+    // usage errors
+    CHECK(f.run({"relate", aUid}) != 0);
+    CHECK(f.run({"related"}) != 0);
+}
+
+// meta --expect-version=N (milestone 7): optimistic concurrency via CLI
+TEST(cli_meta_expect_version) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/doc.txt", "data");
+    CHECK_EQ(f.run({"put", src + "/doc.txt"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string uid;
+    for (const auto& it : listed.array())
+        if (it.get("name").asString() == "doc.txt")
+            uid = it.get("uid").asString();
+    CHECK(!uid.empty());
+
+    // fresh item is version 1: matching expectation passes and bumps to 2
+    CHECK_EQ(f.run({"meta", "--expect-version=1", "--rating=5", uid}), 0);
+    Json meta = f.api->itemMeta("v", uid);
+    CHECK_EQ(meta.get("version").asInt(0), int64_t(2));
+    CHECK_EQ(meta.get("rating").asInt(0), int64_t(5));
+
+    // stale expectation (1 again) conflicts and changes nothing
+    CHECK(f.run({"meta", "--expect-version=1", "--note=x", uid}) != 0);
+    meta = f.api->itemMeta("v", uid);
+    CHECK(meta.get("note").isNull());
+    CHECK_EQ(meta.get("version").asInt(0), int64_t(2));
+
+    // current version still works
+    CHECK_EQ(f.run({"meta", "--expect-version=2", "--note=x", uid}), 0);
+    CHECK_EQ(f.api->itemMeta("v", uid).get("note").asString(),
+             std::string("x"));
+
+    // garbage versions are rejected without a write
+    CHECK(f.run({"meta", "--expect-version=abc", "--k=v", uid}) != 0);
+    CHECK(f.run({"meta", "--expect-version=0", "--k=v", uid}) != 0);
+}
+
+// export: citation interchange (milestone 7) via the CLI
+TEST(cli_export_citations) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/paper.txt", "alpha");
+    writeFile(src + "/other.txt", "bravo");
+    CHECK_EQ(f.run({"put", src + "/paper.txt"}), 0);
+    CHECK_EQ(f.run({"put", src + "/other.txt"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string uid;
+    for (const auto& it : listed.array())
+        if (it.get("name").asString() == "paper.txt")
+            uid = it.get("uid").asString();
+    CHECK(!uid.empty());
+
+    CHECK_EQ(f.run({"meta", "--citation.title=Deep Thoughts",
+                    "--citation.year=2024", "--citation.type=article",
+                    "--citation.authors[]=Ann Author", uid}),
+             0);
+
+    // bibtex is the default format
+    std::string bib = f.runCapture({"export", uid});
+    CHECK(bib.find("@article{author2024,") != std::string::npos);
+    CHECK(bib.find("title = {Deep Thoughts}") != std::string::npos);
+    CHECK(bib.find("author = {Author, Ann}") != std::string::npos);
+    CHECK(bib.find("year = {2024}") != std::string::npos);
+
+    std::string csl = f.runCapture({"export", uid, "--format=csl"});
+    CHECK(csl.find("\"article-journal\"") != std::string::npos);
+    CHECK(csl.find("\"Deep Thoughts\"") != std::string::npos);
+
+    // unknown format and missing uid argument fail
+    CHECK(f.run({"export", uid, "--format=ris"}) != 0);
+    CHECK(f.run({"export"}) != 0);
 }
 
 int main() { return metatest::runAll("cli recursion"); }

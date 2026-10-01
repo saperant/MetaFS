@@ -34,3 +34,13 @@ metafs_add_test(test_searches test_searches.cpp)
 metafs_add_test(test_textprovider test_textprovider.cpp)
 metafs_add_test(test_semantics test_semantics.cpp)
 metafs_add_test(test_cite test_cite.cpp)
+metafs_add_test(test_related test_related.cpp)
+metafs_add_test(test_citation_export test_citation_export.cpp)
+metafs_add_test(test_bug_replacement test_bug_replacement_to_trash.cpp)
+metafs_add_test(test_e2e test_e2e.cpp)
+
+# test_e2e exercises the FUSE adapter in-process (path resolution only,
+# no mounting), so it needs the optional fuse target when it is built
+if(TARGET metafs_fuse)
+  target_link_libraries(test_e2e PRIVATE metafs_fuse)
+endif()

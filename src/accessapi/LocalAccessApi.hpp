@@ -64,7 +64,8 @@ public:
     Json itemMeta(const std::string& vol, const std::string& uid) override;
     Json itemMetaSet(const std::string& vol, const std::string& uid,
                      const Json& patch,
-                     const std::vector<std::string>& removeKeys) override;
+                     const std::vector<std::string>& removeKeys,
+                     int64_t expectVersion) override;
     Json itemList(const std::string& vol,
                   const std::string& parentUid) override;
     Json itemFind(const std::string& vol, const Json& query,
@@ -89,12 +90,21 @@ public:
                      const std::string& uid) override;
     Json itemCite(const std::string& vol, const std::string& uid,
                   const std::string& identifier) override;
+    Json itemExportCitation(const std::string& vol,
+                            const std::vector<std::string>& uids,
+                            const std::string& format) override;
     Json itemRename(const std::string& vol, const std::string& uid,
                     const std::string& newName) override;
     Json itemMove(const std::string& vol, const std::string& uid,
                   const std::string& newParentUid) override;
     Json itemVersions(const std::string& vol,
                       const std::string& uid) override;
+    Json itemRelate(const std::string& vol, const std::string& uid,
+                    const std::vector<std::string>& targets) override;
+    Json itemUnrelate(const std::string& vol, const std::string& uid,
+                      const std::vector<std::string>& targets) override;
+    Json itemRelated(const std::string& vol,
+                     const std::string& uid) override;
     Json itemMkdir(const std::string& vol, const std::string& name,
                    const std::string& parentUid) override;
 
