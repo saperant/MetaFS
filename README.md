@@ -35,8 +35,9 @@ Options:
 | `METAFS_WITH_POSTGRES` | OFF | PostgreSQL database adapter |
 | `METAFS_WITH_MARIADB` | OFF | MariaDB database adapter |
 
-Dependencies: CMake ≥ 3.16, C++17 compiler, SQLite3, OpenSSL. Optional:
-FUSE3, libpq, libmariadb.
+Dependencies: CMake ≥ 3.16, C++17 compiler, SQLite3, OpenSSL, zlib
+(thumbnails, `marc +z` archive compression). Optional: FUSE3, libpq,
+libmariadb.
 
 ## Tools
 

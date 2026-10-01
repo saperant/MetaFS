@@ -20,13 +20,10 @@ find_package(Threads REQUIRED)
 find_package(SQLite3 3.22 REQUIRED)
 
 find_package(OpenSSL)
-# zlib (optional): PNG thumbnail compression/decompression. Without it
-# the built-in thumbnail generator falls back to stored (uncompressed)
-# DEFLATE blocks. PNG decode then requires no third-party code.
-find_package(ZLIB)
-if(ZLIB_FOUND)
-  set(METAFS_HAVE_ZLIB ON)
-endif()
+# zlib (required): PNG thumbnails and the marc +z archive compression.
+# A hard requirement so local and CI builds behave identically.
+find_package(ZLIB REQUIRED)
+set(METAFS_HAVE_ZLIB ON)
 
 # PostgreSQL support
 # Note: Requires postgresql-devel or libpq-dev package to be installed

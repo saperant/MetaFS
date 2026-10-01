@@ -40,6 +40,13 @@ except ImportError:
     TESTCONTAINERS_AVAILABLE = False
 
 
+def strict_mode():
+    """With METAFS_TEST_DB_STRICT=1 the PostgreSQL adapter is expected to
+    work (the CI job builds with -DMETAFS_WITH_POSTGRES=ON): failures
+    fail the test instead of passing as "not yet implemented"."""
+    return os.environ.get("METAFS_TEST_DB_STRICT") == "1"
+
+
 def check_docker_available():
     """Check if Docker is available."""
     try:
@@ -381,8 +388,11 @@ def test_postgres_volume_operations():
         result = harness.run_cli(["volume", "create", "test_vol"])
         if result.returncode != 0:
             print(f"  ⚠ PostgreSQL volume create: {result.stderr}")
-            # This is expected if PostgreSQL adapter is not yet implemented
-            print("  ℹ PostgreSQL adapter not yet implemented in MetaFS")
+            if strict_mode():
+                raise AssertionError(
+                    "PostgreSQL volume create failed in strict mode "
+                    "(the adapter should be built): " + result.stderr)
+            print("  ℹ PostgreSQL adapter not implemented in this build")
             return True
         
         print("  ✓ Volume created with PostgreSQL backend")
@@ -400,6 +410,8 @@ def test_postgres_volume_operations():
         
         return True
     except Exception as e:
+        if strict_mode():
+            raise
         print(f"  ⚠ PostgreSQL test failed (expected if adapter not implemented): {e}")
         return True
     finally:
@@ -437,7 +449,11 @@ def test_postgres_item_operations():
         result = harness.run_cli(["--volume", "pg_test", "put", test_file, "test.txt"])
         if result.returncode != 0:
             print(f"  ⚠ PostgreSQL item put: {result.stderr}")
-            print("  ℹ PostgreSQL adapter not yet implemented in MetaFS")
+            if strict_mode():
+                raise AssertionError(
+                    "PostgreSQL item put failed in strict mode "
+                    "(the adapter should be built): " + result.stderr)
+            print("  ℹ PostgreSQL adapter not implemented in this build")
             return True
         
         # Extract UID
@@ -463,6 +479,8 @@ def test_postgres_item_operations():
         
         return True
     except Exception as e:
+        if strict_mode():
+            raise
         print(f"  ⚠ PostgreSQL test failed (expected if adapter not implemented): {e}")
         return True
     finally:

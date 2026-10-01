@@ -44,6 +44,17 @@ cmake --build build --parallel
 
 ## Running Tests
 
+### Strict mode
+
+The tests treat "PostgreSQL adapter not implemented in this build" as a
+pass so they can run against any local build. Set
+`METAFS_TEST_DB_STRICT=1` to make failures fail (the CI job does this,
+since it builds with `-DMETAFS_WITH_POSTGRES=ON`):
+
+```bash
+METAFS_TEST_DB_STRICT=1 python3 tests/e2e_python/test_database_containers.py --db postgres
+```
+
 ### Run all database container tests
 ```bash
 python3 tests/e2e_python/test_database_containers.py

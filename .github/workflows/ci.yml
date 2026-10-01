@@ -26,6 +26,7 @@ jobs:
             cmake \
             libsqlite3-dev \
             libssl-dev \
+            zlib1g-dev \
             pkg-config \
             libfuse3-dev
 
@@ -37,3 +38,90 @@ jobs:
 
       - name: Run unit tests
         run: ctest --test-dir build --output-on-failure
+
+  # Python e2e suites: the persona workflows over the real CLI, FUSE
+  # mounts (the runner VMs allow unprivileged FUSE), the network server
+  # and the web server. The Postgres suites live in their own job.
+  python-e2e:
+    name: Python e2e suites
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            libsqlite3-dev \
+            libssl-dev \
+            zlib1g-dev \
+            pkg-config \
+            libfuse3-dev \
+            fuse3 \
+            unzip \
+            poppler-utils
+
+      - name: Configure and build (Release)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Run e2e suites
+        run: |
+          set -e
+          cd tests/e2e_python
+          for t in \
+            test_cli_operations \
+            test_fuse_operations \
+            test_metadata_operations \
+            test_project_workflow \
+            test_playlist_workflow \
+            test_reference_library \
+            test_backup_recovery \
+            test_research_workflow \
+            test_photo_geo_workflow \
+            test_network_operations \
+            test_web_operations
+          do
+            echo "::group::$t"
+            python3 "$t.py"
+            echo "::endgroup::"
+          done
+
+  # PostgreSQL adapter against a real database via Testcontainers
+  # (Docker is available on GitHub-hosted runners).
+  postgres-tests:
+    name: PostgreSQL (Testcontainers)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            libsqlite3-dev \
+            libssl-dev \
+            zlib1g-dev \
+            pkg-config \
+            libpq-dev \
+            python3-pip
+
+      - name: Configure and build with PostgreSQL
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DMETAFS_WITH_POSTGRES=ON
+          cmake --build build --parallel
+
+      - name: Install Testcontainers
+        run: pip install --user testcontainers psycopg2-binary
+
+      - name: Run PostgreSQL container tests (strict)
+        env:
+          METAFS_TEST_DB_STRICT: "1"
+        run: python3 tests/e2e_python/test_database_containers.py --db postgres
