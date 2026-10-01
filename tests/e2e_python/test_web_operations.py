@@ -48,6 +48,7 @@ class WebTestHarness:
         build_dir = os.path.join(os.path.dirname(__file__), "..", "..", "build")
         paths = [
             os.path.join(build_dir, name),
+            os.path.join(build_dir, "src", name),
             os.path.join(build_dir, "src", "bin", name),
             "/usr/local/bin/" + name,
             "/usr/bin/" + name,
@@ -202,16 +203,28 @@ def test_web_volumes_endpoint(harness):
     """Test GET / endpoint for listing volumes."""
     print("Testing web volumes endpoint...")
     harness.start_server()
-    
+
+    # GET / requires a JWT (security plan §1: all routes except /auth/*
+    # and /ui are authenticated) — register and log in first
+    harness.http_post("/auth/register", {
+        "username": "voluser",
+        "password": "volpass123"
+    })
+    response = harness.http_post("/auth/login", {
+        "username": "voluser",
+        "password": "volpass123"
+    })
+    token = json.loads(response["body"])["token"]
+
     # GET / should list volumes
-    response = harness.http_get("/")
+    response = harness.http_get("/", headers={"Authorization": f"Bearer {token}"})
     assert response["status"] == 200, f"Expected 200, got {response['status']}"
-    
+
     body = json.loads(response["body"])
     assert body.get("status") == 0, f"Expected status 0, got {body.get('status')}"
     assert "results" in body, "Missing 'results' in response"
     print(f"  ✓ GET / returned: {body}")
-    
+
     print("✓ Web volumes endpoint passed")
     return True
 
