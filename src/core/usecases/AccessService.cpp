@@ -21,16 +21,16 @@ std::string toLower(std::string s) {
                    [](unsigned char c) { return std::tolower(c); });
     return s;
 }
-// Folder items have no content; derive a unique uid from name + time +
-// monotonic counter.
-std::string folderUid(const std::string& name) {
+// A 64-hex identity string from a unique seed: FNV-1a followed by an
+// xorshift expansion (same shape as the content hash, but decoupled
+// from it — see itemPut).
+std::string uniqueUidHex(const std::string& seed) {
     static std::atomic<int64_t> counter{0};
     int64_t seq = counter.fetch_add(1) + 1;
-    std::string seed = name + "|" + std::to_string(::time(nullptr)) + "|" +
-                       std::to_string(seq) + "|" +
-                       std::to_string(::clock());
+    std::string s = seed + "|" + std::to_string(::time(nullptr)) + "|" +
+                    std::to_string(seq) + "|" + std::to_string(::clock());
     unsigned long long h = 1469598103934665603ULL;
-    for (char ch : seed) {
+    for (char ch : s) {
         unsigned char c = static_cast<unsigned char>(ch);
         h ^= c;
         h *= 1099511628211ULL;
@@ -44,6 +44,19 @@ std::string folderUid(const std::string& name) {
     }
     buf[64] = 0;
     return std::string(buf);
+}
+
+std::string folderUid(const std::string& name) {
+    return uniqueUidHex("folder|" + name);
+}
+
+// Fresh identity for a stored item: decoupled from the content hash so
+// identical content may exist as separate items (two empty files, the
+// same PDF under two names, ...). Storage stays content-addressed;
+// `dup` reports live items sharing a hash.
+std::string itemUid(const std::string& hash, const std::string& name,
+                    const std::string& parent) {
+    return uniqueUidHex("item|" + hash + "|" + name + "|" + parent);
 }
 bool textMime(const std::string& mime) {
     return mime == "text/plain" || mime == "text/html" ||
@@ -699,48 +712,60 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     std::string mime = mimeIn.empty() ? guessMime(name) : mimeIn;
     std::string hash = storage_->put(vol, data, size);
     if (hash.empty()) throw Error(Errc::Io, "failed to store content");
-    auto existing = items_->getItem(vol, hash);
+    // Item identity is decoupled from the content hash: every write
+    // that is not an in-place refresh creates a new item, so identical
+    // content may exist as separate items (two empty files, the same
+    // PDF under two names). Content storage stays content-addressed;
+    // `dup` reports live items sharing a hash.
+    std::string uid = itemUid(hash, name, parentUid);
     int64_t version = 1;
     int64_t mtime = nowSec();
-    bool replaceInPlace = existing && !existing->deleted();
-    // Quota: a refresh-in-place of the user's own item reuses the uid and
-    // adds no usage; superseded revisions and fresh writes add their size.
-    checkQuota(ctx.username,
-               replaceInPlace && existing->owner() == ctx.username ? 0
-                                                                    : size);
-    if (replaceInPlace) {
-        // dedup: same content already stored as a live item -> the write
-        // refreshes that item in place (version and chain are preserved)
-        version = existing->version();
-        priorUid = existing->meta().get("prior").asString("");
-        if (!priorUid.empty() && !validUid(priorUid)) priorUid.clear();
-    }
-    // find the item this write replaces (same name + parent, live)
+    // the live item occupying this name + parent, if any
+    std::optional<Item> slot;
     for (const auto& item : items_->allItems(vol, false)) {
         Json m = item.meta();
         if (m.get("name").asString() == name &&
             m.get("parent").asString() == parentUid) {
-            if (item.uid() == hash) { replaceInPlace = true; break; }
-            priorUid = item.uid();
-            priorVersion = item.version();
-            superseded = true;
-            // move the replaced revision to trash, keeping it addressable
-            // (content storage is immutable; only purge removes content)
-            Json oldMeta = item.meta();
-            oldMeta.set("deleted", true);
-            oldMeta.set("utime", static_cast<double>(nowSec()));
-            oldMeta.set("next", hash);
-            Item updated(oldMeta);
-            updated.setUid(item.uid());
-            updated.setDeleted(true);
-            items_->upsertItem(vol, updated);
-            fts_->remove(vol, item.uid());
+            slot = item;
             break;
         }
     }
-    if (!replaceInPlace && !priorUid.empty()) version = priorVersion + 1;
+    bool refresh = slot && slot->hash() == hash;
+    // Quota: an in-place refresh reuses the item and adds no usage;
+    // superseded revisions and fresh writes add their size.
+    checkQuota(ctx.username, refresh ? 0 : size);
+    if (refresh) {
+        // identical content under the same name: refresh the item in
+        // place — same uid, version, and metadata (mtime/utime move)
+        Json meta2 = slot->meta();
+        meta2.set("mtime", static_cast<double>(mtime));
+        meta2.set("utime", static_cast<double>(nowSec()));
+        Item updated(meta2);
+        updated.setUid(slot->uid());
+        items_->upsertItem(vol, updated);
+        fireTrigger("update", vol, updated);
+        indexItemText(vol, updated);
+        return updated.meta();
+    }
+    if (slot) {
+        priorUid = slot->uid();
+        priorVersion = slot->version();
+        superseded = true;
+        // move the replaced revision to trash, keeping it addressable
+        // (content storage is immutable; only purge removes content)
+        Json oldMeta = slot->meta();
+        oldMeta.set("deleted", true);
+        oldMeta.set("utime", static_cast<double>(nowSec()));
+        oldMeta.set("next", uid);
+        Item updated(oldMeta);
+        updated.setUid(slot->uid());
+        updated.setDeleted(true);
+        items_->upsertItem(vol, updated);
+        fts_->remove(vol, slot->uid());
+    }
+    if (!priorUid.empty()) version = priorVersion + 1;
     Json meta = Json::makeObject();
-    meta.set("uid", hash);
+    meta.set("uid", uid);
     meta.set("name", name);
     meta.set("parent", parentUid);
     meta.set("type", "node");
@@ -758,7 +783,7 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     meta.set("utime", static_cast<double>(t));
     meta.set("atime", static_cast<double>(t));
     Item item(meta);
-    item.setUid(hash);
+    item.setUid(uid);
     items_->upsertItem(vol, item);
     // on-write extraction trigger (spec handbook 9): merge extractor
     // patches into the freshly stored metadata before indexing
@@ -767,7 +792,7 @@ Json AccessService::itemPut(const AuthContext& ctx, const std::string& vol,
     // on-write thumbnail trigger: store a preview object and set thumb.*
     if (thumbs_) thumbs_->generateThumb(vol, item);
     // generalized trigger system (spec 1.1.3): content finalized
-    fireTrigger(replaceInPlace || superseded ? "update" : "create", vol, item);
+    fireTrigger(superseded ? "update" : "create", vol, item);
     indexItemText(vol, item);
     return item.meta();
 }

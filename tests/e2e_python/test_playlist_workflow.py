@@ -138,10 +138,10 @@ def test_us35_tag_and_duplicate_handling(harness):
     assert "hit.mp3" in result.stdout, result.stdout
     assert "other.mp3" not in result.stdout, result.stdout
 
-    # re-importing the same content under another name: content-addressed
-    # storage refreshes the existing item in place (same uid, new name)
-    # instead of adding a second copy — the volume keeps 3 items (two
-    # songs plus the folder) and `dup` stays clean
+    # re-importing the same song under another name: the uid is
+    # decoupled from the content hash, so the copy is its own item and
+    # the original keeps its name and tags; `dup` flags the pair as
+    # content-identical so the DJ can clean the library up
     harness.run_cli(["--volume", volume, "mkdir", "backup"])
     result = harness.run_cli(
         ["--volume", volume, "find", "name:backup", "-j"], check=False)
@@ -149,20 +149,27 @@ def test_us35_tag_and_duplicate_handling(harness):
     harness.put_file(volume, os.path.join(src, "hit.mp3"),
                      "hit-copy.mp3", folder_uid)
 
-    # the re-imported song is the same item, not a second copy
-    assert find_uid(harness, volume, "hit.mp3") is None, \
-        "re-import left the old name behind"
+    # both items are live; the original was not renamed or untagged
+    assert find_uid(harness, volume, "hit.mp3") == hit_uid, \
+        "re-import moved or renamed the original"
     copy_uid = find_uid(harness, volume, "hit-copy.mp3")
-    assert copy_uid == hit_uid, \
-        f"re-import created a second item: {copy_uid} != {hit_uid}"
+    assert copy_uid and copy_uid != hit_uid, \
+        "the re-import should be its own item"
+    result = harness.run_cli(
+        ["--volume", volume, "find", "tag:party"], check=False)
+    assert "hit.mp3" in result.stdout, "the original lost its tag"
 
+    # dup flags the content-identical pair
     result = harness.run_cli(["--volume", volume, "dup"], check=False)
     assert result.returncode == 0, result.stderr
+    assert "hit.mp3" in result.stdout and "hit-copy.mp3" in \
+        result.stdout, f"duplicate pair not flagged: {result.stdout}"
+
+    # the copy can be removed again and the library is clean
+    harness.run_cli(["--volume", volume, "rm", copy_uid])
+    result = harness.run_cli(["--volume", volume, "dup"], check=False)
     assert result.stdout.strip() == "", \
-        f"unexpected duplicates reported: {result.stdout}"
-    result = harness.run_cli(["--volume", volume, "fsinfo"], check=False)
-    assert '"items": 3' in result.stdout, \
-        f"re-import duplicated storage: {result.stdout}"
+        f"unexpected duplicates after cleanup: {result.stdout}"
 
 
 # =============================================================================

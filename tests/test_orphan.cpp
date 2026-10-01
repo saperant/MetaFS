@@ -131,10 +131,18 @@ TEST(storage_list_roundtrip) {
     std::string u2 = f.put("b.txt", "two");
     auto objects = f.storage->list("v");
     CHECK_EQ(objects.size(), static_cast<size_t>(2));
+    // storage is content-addressed: the objects are the items' content
+    // hashes, which are decoupled from the item uids
+    std::string h1 = f.access->itemMeta(f.ctx, "v", u1)
+                         .get("hash")
+                         .asString();
+    std::string h2 = f.access->itemMeta(f.ctx, "v", u2)
+                         .get("hash")
+                         .asString();
     bool saw1 = false, saw2 = false;
     for (const auto& h : objects) {
-        if (h == u1) saw1 = true;
-        if (h == u2) saw2 = true;
+        if (h == h1) saw1 = true;
+        if (h == h2) saw2 = true;
     }
     CHECK(saw1);
     CHECK(saw2);

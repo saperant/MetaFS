@@ -225,8 +225,10 @@ def test_us29_saved_searches(harness):
 # =============================================================================
 
 def test_us30_no_duplicate_papers(harness):
-    """Importing a paper that is already in the library does not store
-    it twice — content addressing keeps the library single-copy."""
+    """Importing a paper that is already in the library (even under a
+    different filename) is flagged as a duplicate: the copy is its own
+    item, the original keeps its name and metadata, and `dup` lets the
+    researcher clean the library up."""
     volume = "dupvol"
     assert harness.create_volume(volume)
 
@@ -237,25 +239,27 @@ def test_us30_no_duplicate_papers(harness):
     first_uid = find_uid(harness, volume, "paper.pdf")
     assert first_uid
 
-    # the same PDF arrives again under a different filename
-    result = harness.run_cli(
-        ["--volume", volume, "fsinfo"], check=False)
-    before = json.loads(result.stdout).get("items")
-
+    # the same PDF arrives again under a different filename: a second
+    # item, but the original is untouched
     harness.put_file(volume, os.path.join(src, "paper.pdf"),
                      "paper (copy).pdf")
-    # same content: the same item (dedup), nothing added
+    assert find_uid(harness, volume, "paper.pdf") == first_uid, \
+        "re-import moved or renamed the original"
     copy_uid = find_uid(harness, volume, "paper (copy).pdf")
-    assert copy_uid == first_uid, \
-        f"re-import created a second item: {copy_uid} != {first_uid}"
-    result = harness.run_cli(
-        ["--volume", volume, "fsinfo"], check=False)
-    after = json.loads(result.stdout).get("items")
-    assert after == before, f"item count changed: {before} -> {after}"
+    assert copy_uid and copy_uid != first_uid
 
+    # `dup` flags the pair regardless of the filename
+    result = harness.run_cli(["--volume", volume, "dup"], check=False)
+    assert result.returncode == 0, result.stderr
+    assert "paper.pdf" in result.stdout, \
+        f"duplicate paper not flagged: {result.stdout}"
+    assert "paper (copy).pdf" in result.stdout, result.stdout
+
+    # after removing the copy the library is clean again
+    harness.run_cli(["--volume", volume, "rm", copy_uid])
     result = harness.run_cli(["--volume", volume, "dup"], check=False)
     assert result.stdout.strip() == "", \
-        f"unexpected duplicates reported: {result.stdout}"
+        f"unexpected duplicates after cleanup: {result.stdout}"
 
 
 # =============================================================================

@@ -159,13 +159,16 @@ TEST(versions_identical_content_reput) {
 
 TEST(versions_overwrite_after_cycle_back) {
     Fixture f;
-    // v1 -> v2 -> v3, then a write whose content matches v1: the new head
-    // has v1's content but must still be version 4 and link to v3.
+    // v1 -> v2 -> v3, then a write whose content matches v1: the new
+    // head has v1's content as a NEW item (the uid is decoupled from
+    // the content hash), is version 4 and links to v3.
     std::string u1 = f.put("cycle.txt", "0", "one");
     std::string u2 = f.put("cycle.txt", "0", "two");
     std::string u3 = f.put("cycle.txt", "0", "three");
     std::string u4 = f.put("cycle.txt", "0", "one");
-    CHECK(u4 == u1);  // content addressing: same bytes, same uid
+    CHECK(u4 != u1);  // fresh identity; the content hash is shared
+    CHECK_EQ(f.access->itemMeta(f.ctx, "v", u4).get("hash").asString(),
+             f.access->itemMeta(f.ctx, "v", u1).get("hash").asString());
 
     Json head = f.access->itemMeta(f.ctx, "v", u4);
     CHECK_EQ(head.get("version").asInt(0), int64_t(4));
@@ -175,14 +178,15 @@ TEST(versions_overwrite_after_cycle_back) {
     Json v3 = f.access->itemMeta(f.ctx, "v", u3);
     CHECK_EQ(v3.get("next").asString(), u4);
 
-    // content addressing: u4 == u1, so the chain holds three distinct
-    // revisions; the head (u1's uid) is now version 4
+    // every write created its own item: the chain holds four
+    // revisions, head first
     Json revs = f.access->itemVersions(f.ctx, "v", u4);
-    CHECK_EQ(revs.size(), size_t(3));
+    CHECK_EQ(revs.size(), size_t(4));
     CHECK_EQ(revs.array()[0].get("uid").asString(), u4);
     CHECK_EQ(revs.array()[0].get("version").asInt(0), int64_t(4));
     CHECK_EQ(revs.array()[1].get("uid").asString(), u3);
     CHECK_EQ(revs.array()[2].get("uid").asString(), u2);
+    CHECK_EQ(revs.array()[3].get("uid").asString(), u1);
 }
 
 TEST(versions_purge_drops_revision_from_chain) {

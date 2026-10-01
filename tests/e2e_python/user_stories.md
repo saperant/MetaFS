@@ -377,6 +377,15 @@ backups.
 
 ---
 
+# Item identity model note
+
+The item uid is decoupled from the content hash (see
+`docs/plans/milestones.md`): identical content may exist as separate
+items, `dup` flags them, and re-imports no longer move the original or
+drop its metadata. Same-name re-puts of identical content refresh the
+item in place. This is the model the duplicate-detection stories
+(US-30, US-35, US-46) were written against.
+
 # Needs vs. Implementation — Alignment Analysis
 
 | Persona need | Status | Where / notes |

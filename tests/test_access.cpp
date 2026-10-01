@@ -101,7 +101,10 @@ TEST(access_item_put_get_meta) {
     CHECK_EQ(meta.get("name").asString(), std::string("greeting.txt"));
     CHECK_EQ(meta.get("mime").asString(), std::string("text/plain"));
     CHECK_EQ(meta.get("size").asInt(), int64_t(content.size()));
-    CHECK_EQ(meta.get("hash").asString(), uid);  // content-addressed
+    // content-addressed storage, but the item identity is decoupled
+    // from the content hash (two items may share a hash)
+    CHECK_EQ(uid.size(), size_t(64));
+    CHECK_EQ(meta.get("hash").asString().size(), size_t(64));
 
     std::string dst = f.root + "/out.txt";
     CHECK(f.access->itemGet(adminCtx(), "alpha", uid, dst));
@@ -288,27 +291,99 @@ TEST(access_folder_tree) {
     (void)file;
 }
 
-TEST(access_dedup_and_duplicates) {
+TEST(access_identical_content_separate_items) {
     Fixture f;
     f.access->volumeCreate(adminCtx(), "alpha");
     std::string content = "same bytes";
-    f.access->itemPut(adminCtx(), "alpha", "0", "one.txt",
-                      reinterpret_cast<const uint8_t*>(content.data()),
-                      static_cast<int64_t>(content.size()), "");
-    f.access->itemPut(adminCtx(), "alpha", "0", "two.txt",
-                      reinterpret_cast<const uint8_t*>(content.data()),
-                      static_cast<int64_t>(content.size()), "");
-    Json dups = f.access->itemDuplicates(adminCtx(), "alpha");
-    // Content addressing: uid == sha256 of content, so the second put of the
-    // same bytes overwrites the first item (dedup) — one item remains, and
-    // no duplicate group is reported.
-    CHECK(dups.isArray());
-    CHECK_EQ(dups.size(), size_t(0));
+    Json one = f.access->itemPut(adminCtx(), "alpha", "0", "one.txt",
+                                 reinterpret_cast<const uint8_t*>(
+                                     content.data()),
+                                 static_cast<int64_t>(content.size()), "");
+    Json two = f.access->itemPut(adminCtx(), "alpha", "0", "two.txt",
+                                 reinterpret_cast<const uint8_t*>(
+                                     content.data()),
+                                 static_cast<int64_t>(content.size()), "");
+    // The uid is a fresh identity per item: identical content does not
+    // collapse the two puts into one item (the first keeps its name
+    // and metadata), but the content hash — the storage address — is
+    // shared.
+    std::string uid1 = one.get("uid").asString();
+    std::string uid2 = two.get("uid").asString();
+    CHECK(uid1 != uid2);
+    CHECK_EQ(one.get("hash").asString(), two.get("hash").asString());
+
+    // both items are live under their own names
     Json items = f.access->itemFind(adminCtx(), "alpha", Json::makeObject(),
                                     "", false, 0, 100);
-    CHECK_EQ(items.size(), size_t(1));
-    CHECK_EQ(items.array()[0].get("name").asString(),
-             std::string("two.txt"));
+    CHECK_EQ(items.size(), size_t(2));
+    bool sawOne = false, sawTwo = false;
+    for (const auto& it : items.array()) {
+        if (it.get("name").asString() == "one.txt") sawOne = true;
+        if (it.get("name").asString() == "two.txt") sawTwo = true;
+    }
+    CHECK(sawOne);
+    CHECK(sawTwo);
+
+    // `dup` reports the shared content as one group of two items
+    Json dups = f.access->itemDuplicates(adminCtx(), "alpha");
+    CHECK(dups.isArray());
+    CHECK_EQ(dups.size(), size_t(1));
+    Json names = dups.array()[0].get("items");
+    CHECK_EQ(names.size(), size_t(2));
+}
+
+TEST(access_two_empty_files_coexist) {
+    // The motivating case for the uid/hash decoupling: every empty file
+    // hashes to the same constant, so under uid == hash the second
+    // empty put silently renamed the first. Distinct identities now
+    // keep them apart.
+    Fixture f;
+    f.access->volumeCreate(adminCtx(), "alpha");
+    Json a = f.access->itemPut(adminCtx(), "alpha", "0", "a.txt",
+                               reinterpret_cast<const uint8_t*>(""),
+                               0, "");
+    Json b = f.access->itemPut(adminCtx(), "alpha", "0", "b.txt",
+                               reinterpret_cast<const uint8_t*>(""),
+                               0, "");
+    CHECK(a.get("uid").asString() != b.get("uid").asString());
+    Json items = f.access->itemFind(adminCtx(), "alpha", Json::makeObject(),
+                                    "", false, 0, 100);
+    CHECK_EQ(items.size(), size_t(2));
+    CHECK_EQ(a.get("hash").asString(), b.get("hash").asString());
+}
+
+TEST(access_reput_same_content_refreshes_in_place) {
+    // Same name + same content: an in-place refresh — the uid, version
+    // and metadata (tags!) survive; only mtime/utime move.
+    Fixture f;
+    f.access->volumeCreate(adminCtx(), "alpha");
+    std::string content = "stable bytes";
+    Json one = f.access->itemPut(adminCtx(), "alpha", "0", "doc.txt",
+                                 reinterpret_cast<const uint8_t*>(
+                                     content.data()),
+                                 static_cast<int64_t>(content.size()), "");
+    std::string uid = one.get("uid").asString();
+    Json patch = Json::makeObject();
+    Json arr = Json::makeArray();
+    arr.push("keepme");
+    patch.set("tags", arr);
+    f.access->itemMetaSet(adminCtx(), "alpha", uid, patch, {}, 0);
+    int64_t versionBefore = f.access->itemMeta(adminCtx(), "alpha", uid)
+                                .get("version")
+                                .asInt(0);
+
+    Json again = f.access->itemPut(adminCtx(), "alpha", "0", "doc.txt",
+                                   reinterpret_cast<const uint8_t*>(
+                                       content.data()),
+                                   static_cast<int64_t>(content.size()),
+                                   "");
+    CHECK_EQ(again.get("uid").asString(), uid);
+    CHECK_EQ(again.get("version").asInt(0), versionBefore);
+    Json tags = again.get("tags");
+    CHECK(tags.isArray());
+    CHECK_EQ(tags.array()[0].asString(), std::string("keepme"));
+    // and the trash stayed empty: no new revision was created
+    CHECK_EQ(f.access->itemTrash(adminCtx(), "alpha").size(), size_t(0));
 }
 
 // ---- smart values (CLI layer) --------------------------------------------
