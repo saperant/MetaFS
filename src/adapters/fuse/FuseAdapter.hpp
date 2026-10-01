@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "accessapi/TagViews.hpp"
+
 namespace metafs {
 
 // FUSE3 adapter (milestone 3): maps filesystem operations to the Access API.
@@ -36,12 +38,7 @@ public:
     std::string volume;
 
     // A resolved path: either a real item or a virtual tag-view entry.
-    struct Resolved {
-        bool virtualEntry = false;
-        bool isDir = false;
-        std::string uid;
-        Json meta;
-    };
+    using Resolved = views::Resolved;
 
     // Path resolution helpers used by the FUSE callbacks.
     std::string uidForPath(const std::string& path);
@@ -87,17 +84,8 @@ private:
     // The API, created on first use when constructed with a factory.
     AccessApiPtr& api();
 
-    // ".tagviews.json" view configuration, cached on the config item's
-    // uid/mtime/size so edits are picked up without remounting.
-    std::map<std::string, std::string> viewConfig_;
-    std::string viewConfigStamp_;
-    bool viewConfigLoaded_ = false;
-    void refreshViewConfig();
-    std::map<std::string, std::vector<std::string>> viewConfigComps();
-    Resolved resolveTags(const std::vector<std::string>& segs);
-    Resolved resolveView(const std::vector<std::string>& segs);
-    std::vector<std::string> tagDirEntries(
-        const std::vector<std::string>& segs);
+    // shared view resolution (also used by the CLI and web)
+    views::TagViews views_;
 
 public:
     // uid -> open buffer for writes (simplified write model: full rewrite)

@@ -106,6 +106,14 @@ private:
                       const std::string& format, std::string& out,
                       std::string& contentType);
     // Image gallery: find image items with a thumbnail, sorted by mtime.
+    // Tag views over REST (US-20): browse the .tags tree
+    // (/{vol}/tags and /{vol}/tags/{tag...}) and any path — real,
+    // .tags or a configured view path — through the shared resolver
+    // (/{vol}/tree/{path...}).
+    int routeTags(const std::string& vol,
+                  const std::vector<std::string>& tagSegs, std::string& out);
+    int routeTree(const std::string& vol,
+                  const std::vector<std::string>& pathSegs, std::string& out);
     int routeGallery(const std::string& vol, const std::string& query,
                      std::string& out);
     int routeExtract(const std::string& vol, const std::string& what,

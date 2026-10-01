@@ -291,6 +291,56 @@ def test_us20_tag_views_and_daemonized_mount():
 
 
 # =============================================================================
+# US-20 (CLI surface): tag-view paths in mfs ls
+# =============================================================================
+
+def test_us20_cli_tag_view_paths(harness):
+    """The CLI resolves the same view paths as the FUSE mount: the
+    .tags tree, configured view paths, and the .tags entry at root."""
+    volume = "cliviewvol"
+    assert harness.create_volume(volume)
+
+    work = os.path.join(harness.temp_dir, "cliwork")
+    os.makedirs(work, exist_ok=True)
+    write_file(os.path.join(work, "song.mp3"), "party song")
+    harness.put_file(volume, os.path.join(work, "song.mp3"), "song.mp3")
+    uid = find_uid(harness, volume, "song.mp3")
+    assert uid
+    harness.run_cli(["--volume", volume, "tag", "+party", uid])
+    cfg = os.path.join(harness.temp_dir, "views.json")
+    write_file(cfg, '{"party": "PartyStuff"}')
+    harness.put_file(volume, cfg, ".tagviews.json")
+
+    # the root listing shows the virtual entries
+    out = harness.run_cli(["--volume", volume, "ls"],
+                           check=False).stdout
+    assert ".tags" in out, out
+    assert "PartyStuff" in out, out
+
+    # the .tags tree
+    out = harness.run_cli(["--volume", volume, "ls", ".tags"],
+                          check=False).stdout
+    assert "party" in out, out
+    out = harness.run_cli(
+        ["--volume", volume, "ls", ".tags/party"], check=False).stdout
+    assert "song.mp3" in out, out
+
+    # a configured view path, with and without a slash
+    out = harness.run_cli(
+        ["--volume", volume, "ls", "PartyStuff"], check=False).stdout
+    assert "song.mp3" in out, out
+    result = harness.run_cli(
+        ["--volume", volume, "ls", "PartyStuff/song.mp3"], check=False)
+    assert result.returncode == 0, result.stderr
+    assert "song.mp3" in result.stdout, result.stdout
+
+    # a missing path fails cleanly
+    assert harness.run_cli(
+        ["--volume", volume, "ls", ".tags/nosuch"],
+        check=False).returncode != 0
+
+
+# =============================================================================
 # Test Runner
 # =============================================================================
 
@@ -312,6 +362,8 @@ def run_tests():
          lambda: test_us25_version_recovery(harness)),
         ("US-20: tag views + daemonized mount (fork/WAL regression)",
          test_us20_tag_views_and_daemonized_mount),
+        ("US-20: tag-view paths in mfs ls",
+         lambda: test_us20_cli_tag_view_paths(harness)),
     ]
 
     passed = failed = skipped = 0

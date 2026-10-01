@@ -1,5 +1,7 @@
 #include "adapters/web/WebServer.hpp"
 
+#include "accessapi/TagViews.hpp"
+
 #include "core/entities/Errors.hpp"
 
 #include <arpa/inet.h>
@@ -913,6 +915,68 @@ int WebServer::routeCitation(const std::string& vol, const std::string& uid,
     return 200;
 }
 
+namespace {
+
+// JSON body for a tag-view directory listing: the entry names with
+// their resolved type (dir/item), mirroring the FUSE mount.
+int routeViewDir(AccessApiPtr api, const std::string& vol,
+                 const std::string& path, std::string& out) {
+    views::TagViews views(vol);
+    std::vector<std::string> names;
+    try {
+        // resolve first: a path that does not exist is a 404, not an
+        // empty listing (browsing an existing but empty dir is 200)
+        views.resolve(*api, path);
+        names = views.dirEntries(*api, path);
+    } catch (const Error& e) {
+        Json err = Json::makeObject();
+        err.set("status", 404);
+        err.set("error", e.what());
+        out = err.dump();
+        return 404;
+    }
+    Json entries = Json::makeArray();
+    for (const auto& name : names) {
+        Json row = Json::makeObject();
+        row.set("name", name);
+        try {
+            views::Resolved r = views.resolve(*api, path + "/" + name);
+            row.set("type", r.isDir ? "dir" : "item");
+            if (!r.uid.empty()) row.set("uid", r.uid);
+            row.set("virtual", r.virtualEntry);
+        } catch (const Error&) {
+            row.set("type", "dir");  // unresolved virtual entry
+        }
+        entries.push(row);
+    }
+    Json body = Json::makeObject();
+    body.set("status", 0);
+    body.set("volume", vol);
+    body.set("path", path);
+    body.set("count", static_cast<double>(entries.size()));
+    body.set("entries", entries);
+    out = body.dump();
+    return 200;
+}
+
+}  // namespace
+
+int WebServer::routeTags(const std::string& vol,
+                         const std::vector<std::string>& tagSegs,
+                         std::string& out) {
+    std::string path = "/.tags";
+    for (const auto& seg : tagSegs) path += "/" + seg;
+    return routeViewDir(api_, vol, path, out);
+}
+
+int WebServer::routeTree(const std::string& vol,
+                         const std::vector<std::string>& pathSegs,
+                         std::string& out) {
+    std::string path;
+    for (const auto& seg : pathSegs) path += "/" + seg;
+    return routeViewDir(api_, vol, path, out);
+}
+
 int WebServer::routeGallery(const std::string& vol, const std::string& query,
                             std::string& out) {
     // find image items with a thumbnail; optional ?limit=n
@@ -1107,6 +1171,16 @@ int WebServer::handle(const std::string& method, const std::string& path,
             if (method == "GET")
                 return routeCitation(segs[0], segs[2], cleanQuery, out,
                                      contentType);
+        }
+        if (segs.size() >= 2 && segs[1] == "tags" && method == "GET") {
+            return routeTags(
+                segs[0], std::vector<std::string>(segs.begin() + 2, segs.end()),
+                out);
+        }
+        if (segs.size() >= 2 && segs[1] == "tree" && method == "GET") {
+            return routeTree(
+                segs[0], std::vector<std::string>(segs.begin() + 2, segs.end()),
+                out);
         }
         if (segs.size() == 2 && segs[1] == "gallery") {
             if (method == "GET") return routeGallery(segs[0], cleanQuery, out);

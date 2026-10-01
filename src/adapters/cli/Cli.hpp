@@ -20,6 +20,8 @@ public:
 private:
     int cmdVolume(int argc, char** argv);
     int cmdLs(int argc, char** argv);
+    int cmdLsPath(const std::string& path, bool longListing, bool json,
+                  const std::string& format);
     int cmdFind(int argc, char** argv);
     int cmdMeta(int argc, char** argv);
     int cmdTag(int argc, char** argv);

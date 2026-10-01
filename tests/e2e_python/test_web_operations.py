@@ -464,6 +464,88 @@ def test_web_unauthorized_access(harness):
     return True
 
 
+def test_web_tag_view_endpoints(harness):
+    """Tag views over REST (US-20): /{vol}/tags, /{vol}/tags/{tag}
+    and /{vol}/tree/{path} resolve the same views as the FUSE mount."""
+    print("Testing web tag view endpoints...")
+    harness.start_server()
+
+    harness.http_post("/auth/register", {
+        "username": "viewuser",
+        "password": "viewpass123"
+    })
+    response = harness.http_post("/auth/login", {
+        "username": "viewuser",
+        "password": "viewpass123"
+    })
+    token = json.loads(response["body"])["token"]
+    auth_header = f"Bearer {token}"
+
+    from test_cli_operations import MetaFSTestHarness
+    cli_harness = MetaFSTestHarness()
+    cli_harness.root_dir = harness.root_dir
+    cli_harness.db_path = harness.db_path
+    cli_harness.env = harness.env
+
+    try:
+        cli_harness.create_volume("view_vol")
+
+        song = os.path.join(harness.temp_dir, "view_song.mp3")
+        with open(song, "w") as f:
+            f.write("party song")
+        cli_harness.put_file("view_vol", song, "song.mp3")
+        result = cli_harness.run_cli(
+            ["--volume", "view_vol", "find", "name:song.mp3", "-j"],
+            check=False)
+        uid = json.loads(result.stdout)[0]["uid"]
+        cli_harness.run_cli(
+            ["--volume", "view_vol", "tag", "+party", uid], check=False)
+
+        cfg = os.path.join(harness.temp_dir, "views.json")
+        with open(cfg, "w") as f:
+            f.write('{"party": "PartyStuff"}')
+        cli_harness.put_file("view_vol", cfg, ".tagviews.json")
+
+        # the .tags tree
+        response = harness.http_get("/view_vol/tags",
+                                    headers={"Authorization": auth_header})
+        assert response["status"] == 200, response["body"]
+        body = json.loads(response["body"])
+        names = [e["name"] for e in body["entries"]]
+        assert "party" in names, body
+
+        # the tagged items
+        response = harness.http_get("/view_vol/tags/party",
+                                    headers={"Authorization": auth_header})
+        body = json.loads(response["body"])
+        entries = body["entries"]
+        assert any(e["name"] == "song.mp3" and e.get("uid") == uid
+                   for e in entries), body
+
+        # a configured view path
+        response = harness.http_get("/view_vol/tree/PartyStuff",
+                                    headers={"Authorization": auth_header})
+        body = json.loads(response["body"])
+        assert any(e["name"] == "song.mp3" for e in body["entries"]), body
+
+        # the root listing includes the virtual entries
+        response = harness.http_get("/view_vol/tree",
+                                    headers={"Authorization": auth_header})
+        body = json.loads(response["body"])
+        names = [e["name"] for e in body["entries"]]
+        assert ".tags" in names and "PartyStuff" in names, body
+
+        # and a missing path is a clean 404
+        response = harness.http_get("/view_vol/tags/nosuch",
+                                    headers={"Authorization": auth_header})
+        assert response["status"] == 404, response["body"]
+
+        print("  ✓ tag view endpoints passed")
+        return True
+    finally:
+        cli_harness.cleanup()
+
+
 def test_web_datasets_endpoint(harness):
     """Test GET /{volume}/ endpoint for datasets."""
     print("Testing web datasets endpoint...")
@@ -523,6 +605,7 @@ def run_tests():
         ("Web Find Filter", test_web_find_filter),
         ("Web Unauthorized Access", test_web_unauthorized_access),
         ("Web Datasets Endpoint", test_web_datasets_endpoint),
+        ("Web Tag View Endpoints", test_web_tag_view_endpoints),
     ]
     
     print("=" * 60)

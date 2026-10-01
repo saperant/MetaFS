@@ -68,7 +68,7 @@ add_library(metafs_cli
   adapters/cli/Cli.cpp
 )
 target_include_directories(metafs_cli PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(metafs_cli PUBLIC metafs_core)
+target_link_libraries(metafs_cli PUBLIC metafs_core metafs_accessapi)
 metafs_warnings(metafs_cli)
 
 # Metadata extractors (built-in handlers + external command plugins)
@@ -131,6 +131,7 @@ add_library(metafs_accessapi
   accessapi/LocalAccessApi.cpp
   accessapi/RemoteAccessApi.cpp
   accessapi/RpcServer.cpp
+  accessapi/TagViews.cpp
 )
 target_include_directories(metafs_accessapi PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_accessapi

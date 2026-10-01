@@ -666,6 +666,42 @@ TEST(cli_marc_compressed) {
     CHECK_EQ(std::string(magic, 6), std::string("MARCZ\n"));
 }
 
+// ls resolves paths through the shared tag-view component (US-20):
+// the real tree, the .tags tree, and the configured view paths.
+TEST(cli_ls_tag_view_paths) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/song.mp3", "audio");
+    CHECK_EQ(f.run({"put", src + "/song.mp3"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string uid;
+    for (const auto& it : listed.array())
+        if (it.get("name").asString() == "song.mp3")
+            uid = it.get("uid").asString();
+    CHECK(!uid.empty());
+    CHECK_EQ(f.run({"tag", "+party", uid}), 0);
+
+    // the root listing shows the reserved .tags entry
+    std::string out = f.runCapture({"ls"});
+    CHECK(out.find(".tags") != std::string::npos);
+
+    // the .tags tree
+    out = f.runCapture({"ls", ".tags"});
+    CHECK(out.find("party") != std::string::npos);
+    out = f.runCapture({"ls", ".tags/party"});
+    CHECK(out.find("song.mp3") != std::string::npos);
+    // json form
+    out = f.runCapture({"ls", "-j", ".tags/party"});
+    CHECK(out.find("song.mp3") != std::string::npos);
+
+    // real paths resolve too
+    out = f.runCapture({"ls", "/"});
+    CHECK(out.find("song.mp3") != std::string::npos);
+
+    // a missing path fails cleanly
+    CHECK(f.run({"ls", ".tags/nosuch"}) != 0);
+}
+
 // quota: the positional <user> argument must not be swallowed (the
 // local-mode ambient user is "local" when no user is logged in)
 TEST(cli_quota_positional_user) {

@@ -1,5 +1,6 @@
 #include "adapters/cli/Cli.hpp"
 
+#include "accessapi/TagViews.hpp"
 #include "adapters/cli/SmartValues.hpp"
 #include "core/entities/Errors.hpp"
 
@@ -497,6 +498,13 @@ int Cli::cmdLs(int argc, char** argv) {
     std::string format = optValue(args, "-o");
     std::string parent = "0";
     std::vector<std::string> names;
+    // A path argument (contains '/', or the reserved .tags) resolves
+    // through the shared tag-view component (US-20): the real tree,
+    // the .tags tree, and the configured view paths.
+    if (!args.empty() && (args[0].find('/') != std::string::npos ||
+                          args[0].rfind(".tags", 0) == 0)) {
+        return cmdLsPath(args[0], longListing, json, format);
+    }
     if (!args.empty()) {
         // First positional is a parent uid ("0" or an existing item);
         // anything else is an item name (mls -l AA.txt lists particular
@@ -525,7 +533,56 @@ int Cli::cmdLs(int argc, char** argv) {
                 filtered.push(item);
         items = filtered;
     }
+    // A single-component view path (no slash, e.g. a configured view
+    // root like "Projects") matched no real item: resolve it as a
+    // path before falling back to the historical empty listing.
+    if (items.size() == 0 && !names.empty()) {
+        views::TagViews probe(volume_);
+        try {
+            probe.resolve(*api_, args[0]);
+            return cmdLsPath(args[0], longListing, json, format);
+        } catch (const Error&) {
+        }
+    }
     printItems(items, longListing, json, format);
+    // the volume root also shows the virtual tag-view entries (the
+    // .tags tree and the view paths); -j/-l keep the pure item list
+    if (parent == "0" && names.empty() && !json && !longListing) {
+        views::TagViews views(volume_);
+        for (const auto& name : views.dirEntries(*api_, "/")) {
+            bool real = false;
+            for (const auto& item : items.array())
+                if (item.get("name").asString() == name) real = true;
+            if (!real) std::cout << name << "\n";
+        }
+    }
+    return 0;
+}
+
+int Cli::cmdLsPath(const std::string& path, bool longListing, bool json,
+                   const std::string& format) {
+    views::TagViews views(volume_);
+    views::Resolved r;
+    try {
+        r = views.resolve(*api_, path);
+    } catch (const Error& e) {
+        std::cerr << "ls: " << e.what() << "\n";
+        return 1;
+    }
+    if (!r.isDir) {
+        Json arr = Json::makeArray();
+        arr.push(r.meta);
+        printItems(arr, longListing, json, format);
+        return 0;
+    }
+    std::vector<std::string> names = views.dirEntries(*api_, path);
+    if (json) {
+        Json arr = Json::makeArray();
+        for (const auto& n : names) arr.push(n);
+        std::cout << arr.dumpPretty() << "\n";
+        return 0;
+    }
+    for (const auto& n : names) std::cout << n << "\n";
     return 0;
 }
 

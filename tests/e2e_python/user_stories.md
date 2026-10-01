@@ -118,14 +118,18 @@ that reference it, without copying files around.
 - **Acceptance**: A document lives in one folder; per project I can get a
   listing of "everything belonging to this project" including the shared
   reference documents.
-- **Alignment**: **Supported (FUSE)** — tag views
+- **Alignment**: Supported (all interfaces) — tag views
   (`docs/plans/tag-views.md`): every tagged item is visible under
   `/.tags/<tag>/<name>` (hierarchical tags nest), and a `.tagviews.json`
   volume-root item maps tags to arbitrary paths
   (`{"proj/thesis": "Projects/Thesis"}`) so tagged items appear there as
-  well. Virtual entries are read-only; colliding names use the explicit
-  `<name>~<uid>` form. CLI `ls` and the web UI do not resolve view paths
-  yet — follow-up if the personas need it.
+  well. FUSE mounts materialize the views as directories; the CLI
+  resolves the same paths in `mfs ls` (`.tags/...`, view paths, real
+  paths, and the `.tags` entry in the root listing); the web server
+  exposes them as `GET /{vol}/tags/{tag...}` and
+  `GET /{vol}/tree/{path...}`. All three share one resolver
+  (`src/accessapi/TagViews`). Virtual entries are read-only;
+  colliding names use the explicit `<name>~<uid>` form.
 
 ### US-21: Import an existing directory tree once
 As a project juggler, I want to import my existing reference-material

@@ -59,13 +59,28 @@ US-20).
 
 ## Implementation
 
-All of this lives in the FUSE adapter (`src/adapters/fuse/`): views are
-presentation over existing Access API queries (`itemFind` with
-`{tags: <tag>}` and `{tags: {$exists: true}}` — the query engine already
-matches arrays by containment). No core or port changes. The resolution
-entry point is `FuseAdapter::resolve()` (real tree first, then views),
-listings go through `FuseAdapter::dirEntries()` (merged), and mutations
-are gated by `FuseAdapter::blockedForWrite()`.
+The resolution lives in one shared component, `src/accessapi/TagViews`:
+views are presentation over existing Access API queries (`itemFind`
+with `{tags: <tag>}` and `{tags: {$exists: true}}` — the query engine
+already matches arrays by containment). No core or port changes.
+`TagViews::resolve()` walks the `.tags` tree, then the real tree, then
+the view paths; `TagViews::dirEntries()` produces merged listings;
+`TagViews::blockedForWrite()` gates mutations (views are read-only).
+The parsed `.tagviews.json` is cached on the config item's
+uid/mtime/size so edits are picked up live.
+
+Every user interface resolves through it:
+
+* **FUSE** (`src/adapters/fuse/`): materializes the views as
+  directories; `FuseAdapter::resolve/dirEntries/blockedForWrite`
+  delegate to the component.
+* **CLI**: `mfs ls` accepts paths — `.tags/...`, view paths, and real
+  paths alike — and the plain root listing includes the `.tags` entry
+  and the view roots.
+* **Web/REST**: `GET /{vol}/tags` and `GET /{vol}/tags/{tag...}` browse
+  the `.tags` tree; `GET /{vol}/tree/{path...}` lists any path (real,
+  `.tags`, or a configured view path) with entry types. The web UI
+  shell can build its browser on these endpoints.
 
 Known cost: virtual directory listings scan all tagged items per
 listing. Acceptable for alpha; a `volume index <vol> tags` index or a
