@@ -295,7 +295,11 @@ metadata) into a single portable archive so that it survives even if
 MetaFS doesn't.
 - **Acceptance**: `mfs marc cz family.marc <uid>...` creates a compressed
   archive with metadata; `marc x` restores items with metadata intact.
-- **Alignment**: Supported — `marc c|a|t|x` with compression.
+- **Alignment**: Supported — `marc c|a|t|x`; the +z modifier wraps the
+  archive in a zlib stream (MARCZ magic) via the optional zlib adapter,
+  detected transparently on toc/extract. Without zlib compiled in,
+  +z and compressed archives report a clear error instead of failing
+  obscurely.
 
 ### US-40: Integrity check after restore
 As a family archivist, I want to verify the restored volume so that I

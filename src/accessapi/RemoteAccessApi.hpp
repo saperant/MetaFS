@@ -119,11 +119,11 @@ public:
     bool itemThumb(const std::string& vol, const std::string& uid,
                    const std::function<void(const uint8_t*, int64_t)>& sink) override;
     Json archiveCreate(const std::string& vol, const std::string& path,
-                       const std::vector<std::string>& uids,
-                       bool verbose) override;
+                       const std::vector<std::string>& uids, bool verbose,
+                       bool compressed) override;
     Json archiveAdd(const std::string& vol, const std::string& path,
-                    const std::vector<std::string>& uids,
-                    bool verbose) override;
+                    const std::vector<std::string>& uids, bool verbose,
+                    bool compressed) override;
     Json archiveToc(const std::string& path) override;
     Json archiveExtract(const std::string& vol, const std::string& path,
                         const std::string& parentUid) override;

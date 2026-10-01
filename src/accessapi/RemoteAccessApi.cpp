@@ -600,7 +600,7 @@ bool RemoteAccessApi::itemThumb(
 Json RemoteAccessApi::archiveCreate(const std::string& vol,
                                     const std::string& path,
                                     const std::vector<std::string>& uids,
-                                    bool verbose) {
+                                    bool verbose, bool compressed) {
     Json args = Json::makeObject();
     args.set("vol", vol);
     args.set("path", path);
@@ -608,12 +608,13 @@ Json RemoteAccessApi::archiveCreate(const std::string& vol,
     for (const auto& u : uids) arr.push(u);
     args.set("uids", arr);
     args.set("verbose", verbose);
+    args.set("compress", compressed);
     return call("archive.create", args);
 }
 Json RemoteAccessApi::archiveAdd(const std::string& vol,
                                 const std::string& path,
                                 const std::vector<std::string>& uids,
-                                bool verbose) {
+                                bool verbose, bool compressed) {
     Json args = Json::makeObject();
     args.set("vol", vol);
     args.set("path", path);
@@ -621,6 +622,7 @@ Json RemoteAccessApi::archiveAdd(const std::string& vol,
     for (const auto& u : uids) arr.push(u);
     args.set("uids", arr);
     args.set("verbose", verbose);
+    args.set("compress", compressed);
     return call("archive.add", args);
 }
 Json RemoteAccessApi::archiveToc(const std::string& path) {

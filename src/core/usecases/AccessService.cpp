@@ -224,14 +224,14 @@ Json AccessService::archiveCreate(const AuthContext& ctx,
                                   const std::string& vol,
                                   const std::string& path,
                                   const std::vector<std::string>& uids,
-                                  bool verbose) {
+                                  bool verbose, bool compressed) {
     requireVolume(vol);
     for (const auto& uid : uids) {
         Item item = loadItem(vol, uid);
         checkRead(ctx, vol, item);
     }
     if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
-    Json report = archive_->create(vol, path, uids, verbose);
+    Json report = archive_->create(vol, path, uids, verbose, compressed);
     // export trigger (spec 1.1.3) for each archived item
     for (const auto& uid : uids) {
         try {
@@ -247,14 +247,14 @@ Json AccessService::archiveAdd(const AuthContext& ctx,
                               const std::string& vol,
                               const std::string& path,
                               const std::vector<std::string>& uids,
-                              bool verbose) {
+                              bool verbose, bool compressed) {
     requireVolume(vol);
     for (const auto& uid : uids) {
         Item item = loadItem(vol, uid);
         checkRead(ctx, vol, item);
     }
     if (!archive_) throw Error(Errc::Invalid, "archive service not attached");
-    return archive_->add(vol, path, uids, verbose);
+    return archive_->add(vol, path, uids, verbose, compressed);
 }
 
 Json AccessService::archiveToc(const AuthContext& /*ctx*/,

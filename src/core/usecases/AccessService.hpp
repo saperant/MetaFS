@@ -246,11 +246,13 @@ public:
     // marc c <path> <uid>... : archive items (folders recursively).
     Json archiveCreate(const AuthContext& ctx, const std::string& vol,
                       const std::string& path,
-                      const std::vector<std::string>& uids, bool verbose);
+                      const std::vector<std::string>& uids, bool verbose,
+                      bool compressed = false);
     // marc a <path> <uid>... : append items to an archive.
     Json archiveAdd(const AuthContext& ctx, const std::string& vol,
                     const std::string& path,
-                    const std::vector<std::string>& uids, bool verbose);
+                    const std::vector<std::string>& uids, bool verbose,
+                    bool compressed = false);
     // marc t <path> : table of contents.
     Json archiveToc(const AuthContext& ctx, const std::string& path);
     // marc x <path> : extract into the volume under parentUid.

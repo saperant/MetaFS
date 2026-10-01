@@ -96,6 +96,20 @@ if(METAFS_HAVE_ZLIB)
 endif()
 metafs_warnings(metafs_thumbs)
 
+# zlib DEFLATE adapter (marc +z archive compression, US-39). The
+# factory returns nullptr when built without zlib, so callers degrade
+# gracefully (compressed archives report a clear error).
+add_library(metafs_compress
+  adapters/compress/ZlibCompressor.cpp
+)
+target_include_directories(metafs_compress PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(metafs_compress PUBLIC metafs_core)
+if(METAFS_HAVE_ZLIB)
+  target_compile_definitions(metafs_compress PUBLIC METAFS_HAVE_ZLIB)
+  target_link_libraries(metafs_compress PUBLIC ZLIB::ZLIB)
+endif()
+metafs_warnings(metafs_compress)
+
 # External-command trigger plugins (spec programming guide 1.1)
 add_library(metafs_triggers
   adapters/triggers/CommandTriggers.cpp
@@ -122,7 +136,7 @@ target_include_directories(metafs_accessapi PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_accessapi
   PUBLIC metafs_core metafs_sqlitedb metafs_localstorage
          metafs_opensslcrypto metafs_sqlauth metafs_extractors metafs_thumbs
-         metafs_geo metafs_triggers)
+         metafs_geo metafs_triggers metafs_compress)
 metafs_warnings(metafs_accessapi)
 
 # PostgreSQL Access API

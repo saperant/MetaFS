@@ -1,11 +1,13 @@
 #include "TestMain.hpp"
 
 #include "accessapi/LocalAccessApi.hpp"
+#include "adapters/compress/ZlibCompressor.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "core/usecases/AccessService.hpp"
 #include "core/usecases/ArchiveService.hpp"
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -32,8 +34,10 @@ struct Fixture {
           sqlite(std::make_shared<db::SqliteDatabase>(root + "/t.db")),
           storage(std::make_shared<storage::LocalStorage>(root + "/store")) {
         access = std::make_shared<AccessService>(sqlite, sqlite, storage);
-        access->setArchiveService(
-            std::make_shared<ArchiveService>(sqlite, storage));
+        auto archive = std::make_shared<ArchiveService>(sqlite, storage);
+        if (auto zc = compress::makeZlibCompressor())
+            archive->setCompressor(zc);
+        access->setArchiveService(archive);
         ctx.username = "admin";
         ctx.isAdmin = true;
         access->volumeCreate(ctx, "v");
@@ -224,6 +228,98 @@ TEST(marc_extract_parent_remapping) {
     if (children.size() > 0)
         CHECK_EQ(children.array()[0].get("name").asString(),
                  std::string("loose.txt"));
+}
+
+TEST(marc_compressed_roundtrip) {
+    Fixture f;
+    // highly compressible content
+    std::string big;
+    for (int i = 0; i < 200; ++i) big += "the quick brown fox\n";
+    std::string doc = f.put("doc.txt", "0", big);
+    std::string plainArc = f.root + "/plain.marc";
+    std::string zArc = f.root + "/z.marc";
+    f.access->archiveCreate(f.ctx, "v", plainArc, {doc}, false);
+    Json rep = f.access->archiveCreate(f.ctx, "v", zArc, {doc}, false, true);
+    CHECK_EQ(rep.get("archived").asInt(0), 1);
+
+    // the compressed archive is really compressed: MARCZ magic and a
+    // smaller file than both the plain archive and the content
+    std::ifstream z(zArc, std::ios::binary);
+    char magic[6] = {};
+    z.read(magic, 6);
+    CHECK_EQ(std::string(magic, 6), std::string("MARCZ\n"));
+    CHECK(std::filesystem::file_size(zArc) <
+          std::filesystem::file_size(plainArc));
+    CHECK(std::filesystem::file_size(zArc) < big.size());
+
+    // toc and extract read it transparently
+    Json toc = f.access->archiveToc(f.ctx, zArc);
+    CHECK_EQ(toc.size(), size_t(1));
+    CHECK_EQ(toc.array()[0].get("name").asString(), std::string("doc.txt"));
+    f.access->volumeCreate(f.ctx, "zrestored");
+    Json x = f.access->archiveExtract(f.ctx, "zrestored", zArc, "0");
+    CHECK_EQ(x.get("errors").size(), size_t(0));
+    std::string body;
+    f.access->itemGetContent(f.ctx, "zrestored",
+                             toc.array()[0].get("uid").asString(),
+                             [&body](const uint8_t* p, int64_t n) {
+                                 body.append(
+                                     reinterpret_cast<const char*>(p),
+                                     static_cast<size_t>(n));
+                             });
+    CHECK_EQ(body, big);
+}
+
+TEST(marc_compressed_add_and_format_interchange) {
+    Fixture f;
+    std::string a = f.put("a.txt", "0", "aaaaaaaaaaaaaaaaaaaaaaaa");
+    std::string b = f.put("b.txt", "0", "bbbbbbbbbbbbbbbbbbbbbbbb");
+    std::string arc = f.root + "/mix.marc";
+
+    // plain archive, compressed append: the rewritten archive is
+    // compressed and carries both entries
+    f.access->archiveCreate(f.ctx, "v", arc, {a}, false);
+    Json rep = f.access->archiveAdd(f.ctx, "v", arc, {b}, false, true);
+    CHECK_EQ(rep.get("archived").asInt(0), 1);
+    Json toc = f.access->archiveToc(f.ctx, arc);
+    CHECK_EQ(toc.size(), size_t(2));
+
+    // compressed archive, plain append: the rewrite is plain and
+    // still carries everything
+    std::string arc2 = f.root + "/mix2.marc";
+    f.access->archiveCreate(f.ctx, "v", arc2, {a}, false, true);
+    f.access->archiveAdd(f.ctx, "v", arc2, {b}, false);
+    std::ifstream f2(arc2, std::ios::binary);
+    char magic[6] = {};
+    f2.read(magic, 6);
+    CHECK_EQ(std::string(magic, 6), std::string("MARC1\n"));
+    toc = f.access->archiveToc(f.ctx, arc2);
+    CHECK_EQ(toc.size(), size_t(2));
+}
+
+TEST(marc_compression_without_compressor_reports_clear_error) {
+    Fixture f;
+    std::string a = f.put("a.txt", "0", "aaa");
+    // an ArchiveService without a compressor refuses +z
+    ArchiveService bare(f.sqlite, f.storage);
+    bool invalid = false;
+    try {
+        bare.create("v", f.root + "/z.marc", {a}, false, true);
+    } catch (const Error& e) {
+        invalid = e.code() == Errc::Invalid;
+    }
+    CHECK(invalid);
+
+    // and cannot read a compressed archive either
+    std::string zArc = f.root + "/real.marc";
+    f.access->archiveCreate(f.ctx, "v", zArc, {a}, false, true);
+    invalid = false;
+    try {
+        bare.toc(zArc);
+    } catch (const Error& e) {
+        invalid = e.code() == Errc::Invalid;
+    }
+    CHECK(invalid);
 }
 
 int main() { return metatest::runAll("marc"); }

@@ -82,7 +82,7 @@ def test_us39_portable_backup(harness):
     work = os.path.join(harness.temp_dir, "client")
     os.makedirs(os.path.join(work, "contracts"), exist_ok=True)
     write_file(os.path.join(work, "contracts", "deal.txt"),
-               "the deal, verbatim")
+               "the deal, verbatim\n" * 100)  # compressible
     write_file(os.path.join(work, "notes.txt"), "client notes")
     harness.run_cli(["--volume", volume, "mkdir", "client"])
     client_uid = json.loads(harness.run_cli(
@@ -105,12 +105,19 @@ def test_us39_portable_backup(harness):
     harness.run_cli(["--volume", volume, "meta", "--priority=high",
                      deal_uid])
 
-    # the archive is a single portable file outside the volume
+    # the archive is a single portable compressed file outside the
+    # volume (marc cz, US-39): the MARCZ magic and a size well below
+    # the carried content prove compression is really applied
     archive = os.path.join(harness.temp_dir, "client.marc")
     result = harness.run_cli(
-        ["--volume", volume, "marc", "c", archive, client_uid], check=False)
+        ["--volume", volume, "marc", "cz", archive, client_uid],
+        check=False)
     assert result.returncode == 0, result.stderr
     assert os.path.isfile(archive), "archive file not written"
+    with open(archive, "rb") as f:
+        assert f.read(6) == b"MARCZ\n", "archive is not compressed"
+    assert os.path.getsize(archive) < 100 * len("the deal, verbatim\n"), \
+        "compressed archive is not smaller than the raw content"
 
     # the table of contents lists what the archive carries
     result = harness.run_cli(
@@ -134,7 +141,7 @@ def test_us39_portable_backup(harness):
     dst = os.path.join(harness.temp_dir, "deal-out.txt")
     harness.get_file("restored", restored_deal, dst)
     with open(dst) as f:
-        assert f.read() == "the deal, verbatim"
+        assert f.read() == "the deal, verbatim\n" * 100
 
     result = harness.run_cli(
         ["--volume", "restored", "find", "tag:clientA"], check=False)

@@ -149,10 +149,10 @@ public:
     // metadata; also the migration path between databases.
     virtual Json archiveCreate(const std::string& vol, const std::string& path,
                               const std::vector<std::string>& uids,
-                              bool verbose) = 0;
+                              bool verbose, bool compressed = false) = 0;
     virtual Json archiveAdd(const std::string& vol, const std::string& path,
                             const std::vector<std::string>& uids,
-                            bool verbose) = 0;
+                            bool verbose, bool compressed = false) = 0;
     virtual Json archiveToc(const std::string& path) = 0;
     virtual Json archiveExtract(const std::string& vol,
                                 const std::string& path,

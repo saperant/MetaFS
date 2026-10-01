@@ -2,6 +2,7 @@
 
 #include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
+#include "adapters/compress/ZlibCompressor.hpp"
 #include "adapters/extractors/BuiltInTextProviders.hpp"
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
@@ -101,8 +102,10 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     access_->setTriggerService(triggers);
     // marc archive format (spec quickreference): off-volume backup and
     // the migration path between databases.
-    access_->setArchiveService(
-        std::make_shared<ArchiveService>(items_, storage_));
+    auto archive = std::make_shared<ArchiveService>(items_, storage_);
+    if (auto zc = compress::makeZlibCompressor())
+        archive->setCompressor(zc);  // marc +z (US-39)
+    access_->setArchiveService(archive);
 
     auto authenticator =
         std::make_shared<auth::SqlAuthenticator>(users_, crypto_);
@@ -370,14 +373,16 @@ bool LocalAccessApi::itemThumb(
 Json LocalAccessApi::archiveCreate(const std::string& vol,
                                   const std::string& path,
                                   const std::vector<std::string>& uids,
-                                  bool verbose) {
-    return access_->archiveCreate(ambientContext(), vol, path, uids, verbose);
+                                  bool verbose, bool compressed) {
+    return access_->archiveCreate(ambientContext(), vol, path, uids, verbose,
+                                  compressed);
 }
 Json LocalAccessApi::archiveAdd(const std::string& vol,
                                 const std::string& path,
                                 const std::vector<std::string>& uids,
-                                bool verbose) {
-    return access_->archiveAdd(ambientContext(), vol, path, uids, verbose);
+                                bool verbose, bool compressed) {
+    return access_->archiveAdd(ambientContext(), vol, path, uids, verbose,
+                               compressed);
 }
 Json LocalAccessApi::archiveToc(const std::string& path) {
     return access_->archiveToc(ambientContext(), path);

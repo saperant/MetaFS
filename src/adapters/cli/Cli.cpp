@@ -1474,13 +1474,14 @@ int Cli::cmdMarc(int argc, char** argv) {
         return 1;
     }
     if (base == "c") {
-        Json report = api_->archiveCreate(volume_, archive, args, verbose);
+        Json report = api_->archiveCreate(volume_, archive, args, verbose,
+                                          compression);
         std::cout << report.dumpPretty();
         return 0;
     }
-    Json report = api_->archiveAdd(volume_, archive, args, verbose);
+    Json report = api_->archiveAdd(volume_, archive, args, verbose,
+                                   compression);
     std::cout << report.dumpPretty();
-    (void)compression;
     (void)flags;
     return 0;
 }

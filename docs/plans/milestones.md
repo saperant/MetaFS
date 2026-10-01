@@ -150,8 +150,10 @@ resolution already match or exceed Zotero — no work needed there.
   Storage, Access, Auth) are designed so these can be added without core
   changes.
 
-Previously listed here but since implemented: MP3 `audio.duration`
-extraction (Xing/Info VBR aware), the trigger system
-(`src/adapters/triggers`), semantic analysis (`analyze`/`search`),
-citation resolution (`cite`), marc archives (`marc`), thumbnails
-(`thumb`), and the Geonames lookup (`src/adapters/geo`).
+Previously listed here but since implemented: the `marc` +z modifier
+(real zlib compression behind a Compressor port, MARCZ archive magic),
+MP3 `audio.duration` extraction (Xing/Info VBR aware), the trigger
+system (`src/adapters/triggers`), semantic analysis
+(`analyze`/`search`), citation resolution (`cite`), marc archives
+(`marc`), thumbnails (`thumb`), and the Geonames lookup
+(`src/adapters/geo`).

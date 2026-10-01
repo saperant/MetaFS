@@ -636,6 +636,36 @@ TEST(cli_export_citations) {
     CHECK(f.run({"export"}) != 0);
 }
 
+// marc +z (US-39): compressed archives via the CLI
+TEST(cli_marc_compressed) {
+    Fixture f;
+    std::string src = mkTempDir();
+    std::string big;
+    for (int i = 0; i < 200; ++i) big += "compressible line of text\n";
+    writeFile(src + "/big.txt", big);
+    CHECK_EQ(f.run({"put", src + "/big.txt"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string uid;
+    for (const auto& it : listed.array())
+        if (it.get("name").asString() == "big.txt")
+            uid = it.get("uid").asString();
+    CHECK(!uid.empty());
+
+    std::string arc = f.root + "/backup.marc";
+    CHECK_EQ(f.run({"marc", "cz", arc, uid}), 0);
+    // compressed: smaller than the content it carries
+    struct stat st;
+    ::stat(arc.c_str(), &st);
+    CHECK(st.st_size < static_cast<off_t>(big.size()));
+    // toc and the compressed magic
+    std::string out = f.runCapture({"marc", "t", arc});
+    CHECK(out.find("big.txt") != std::string::npos);
+    std::ifstream z(arc, std::ios::binary);
+    char magic[6] = {};
+    z.read(magic, 6);
+    CHECK_EQ(std::string(magic, 6), std::string("MARCZ\n"));
+}
+
 // quota: the positional <user> argument must not be swallowed (the
 // local-mode ambient user is "local" when no user is logged in)
 TEST(cli_quota_positional_user) {

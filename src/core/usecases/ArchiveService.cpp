@@ -8,6 +8,9 @@ namespace {
 
 const char MAGIC[7] = "MARC1\n";
 constexpr uint32_t MAGIC_LEN = 6;
+// +z modifier (US-39): the zlib stream of a plain MARC1 archive
+const char ZMAGIC[7] = "MARCZ\n";
+constexpr uint32_t ZMAGIC_LEN = 6;
 
 void putU32(std::vector<uint8_t>& buf, uint32_t v) {
     for (int i = 3; i >= 0; --i) buf.push_back(static_cast<uint8_t>(v >> (i * 8)));
@@ -49,6 +52,37 @@ ArchiveService::ArchiveService(std::shared_ptr<db::ItemRepository> items,
                                std::shared_ptr<storage::Storage> storage)
     : items_(std::move(items)), storage_(std::move(storage)) {}
 
+void ArchiveService::setCompressor(
+    std::shared_ptr<compress::Compressor> c) {
+    compressor_ = std::move(c);
+}
+
+std::vector<uint8_t> ArchiveService::plainBytes(
+    const std::vector<uint8_t>& data) const {
+    if (data.size() < ZMAGIC_LEN ||
+        std::memcmp(data.data(), ZMAGIC, ZMAGIC_LEN) != 0)
+        return data;
+    if (!compressor_)
+        throw Error(Errc::Invalid,
+                    "compressed archive, but no compression support is "
+                    "available (built without zlib?)");
+    return compressor_->inflate(data.data() + ZMAGIC_LEN,
+                                data.size() - ZMAGIC_LEN);
+}
+
+std::vector<uint8_t> ArchiveService::plainBytesCompressed(
+    const std::vector<uint8_t>& plain) const {
+    if (!compressor_)
+        throw Error(Errc::Invalid,
+                    "compression requested, but no compression support is "
+                    "available (built without zlib?)");
+    std::vector<uint8_t> out(ZMAGIC, ZMAGIC + ZMAGIC_LEN);
+    std::vector<uint8_t> payload =
+        compressor_->deflate(plain.data(), plain.size());
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+}
+
 void ArchiveService::collectTree(const std::string& vol, const std::string& uid,
                                  std::vector<Item>& out) {
     auto opt = items_->getItem(vol, uid);
@@ -63,7 +97,27 @@ void ArchiveService::collectTree(const std::string& vol, const std::string& uid,
 Json ArchiveService::writeArchive(
     const std::string& vol,
     const std::function<void(const uint8_t*, int64_t)>& sink,
-    const std::vector<std::string>& uids, bool verbose) {
+    const std::vector<std::string>& uids, bool verbose, bool compressIt) {
+    if (compressIt) {
+        if (!compressor_)
+            throw Error(Errc::Invalid,
+                        "compression requested, but no compression support "
+                        "is available (built without zlib?)");
+        // buffer the plain stream, then emit the compressed wrapper
+        std::vector<uint8_t> plain;
+        Json report = writeArchive(
+            vol,
+            [&plain](const uint8_t* p, int64_t n) {
+                plain.insert(plain.end(), p, p + n);
+            },
+            uids, verbose, false);
+        std::vector<uint8_t> zipped(ZMAGIC, ZMAGIC + ZMAGIC_LEN);
+        std::vector<uint8_t> payload = compressor_->deflate(
+            plain.data(), plain.size());
+        zipped.insert(zipped.end(), payload.begin(), payload.end());
+        sink(zipped.data(), static_cast<int64_t>(zipped.size()));
+        return report;
+    }
     // Collect the full item set (uids + descendants)
     std::vector<Item> all;
     for (const auto& uid : uids) collectTree(vol, uid, all);
@@ -138,18 +192,19 @@ Json ArchiveService::writeArchive(
 
 Json ArchiveService::create(const std::string& vol, const std::string& path,
                             const std::vector<std::string>& uids,
-                            bool verbose) {
+                            bool verbose, bool compressIt) {
     std::vector<uint8_t> all;
     Json report =
         writeArchive(vol, [&all](const uint8_t* p, int64_t n) {
             all.insert(all.end(), p, p + n);
-        }, uids, verbose);
+        }, uids, verbose, compressIt);
     writeFileBytes(path, all);
     return report;
 }
 
 Json ArchiveService::add(const std::string& vol, const std::string& path,
-                        const std::vector<std::string>& uids, bool verbose) {
+                        const std::vector<std::string>& uids, bool verbose,
+                        bool compressIt) {
     // Load existing entries when the archive exists, then rewrite with
     // old + new (the format is a single stream, so append = rewrite).
     std::vector<Entry> oldEntries;
@@ -164,6 +219,7 @@ Json ArchiveService::add(const std::string& vol, const std::string& path,
             had = true;
         }
     }
+    if (had) existing = plainBytes(existing);
     // Validate + keep the old entries (skip existing uids)
     std::set<std::string> newUids(uids.begin(), uids.end());
     std::set<std::string> existingUids;
@@ -232,6 +288,7 @@ Json ArchiveService::add(const std::string& vol, const std::string& path,
     std::string man = manifest.dump();
     putU32(all, static_cast<uint32_t>(man.size()));
     all.insert(all.end(), man.begin(), man.end());
+    if (compressIt) all = plainBytesCompressed(all);
     writeFileBytes(path, all);
 
     Json rep = Json::makeObject();
@@ -295,7 +352,7 @@ bool ArchiveService::parseArchive(const std::vector<uint8_t>& data,
 }
 
 Json ArchiveService::toc(const std::string& path) {
-    auto data = readFileBytes(path);
+    auto data = plainBytes(readFileBytes(path));
     std::vector<Entry> entries;
     Json manifest;
     if (!parseArchive(data, entries, manifest))
@@ -314,7 +371,7 @@ Json ArchiveService::toc(const std::string& path) {
 
 Json ArchiveService::extract(const std::string& vol, const std::string& path,
                              const std::string& parentUid) {
-    auto data = readFileBytes(path);
+    auto data = plainBytes(readFileBytes(path));
     std::vector<Entry> entries;
     Json manifest;
     if (!parseArchive(data, entries, manifest))

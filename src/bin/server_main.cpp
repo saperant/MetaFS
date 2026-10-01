@@ -1,6 +1,7 @@
 #include "accessapi/LocalAccessApi.hpp"
 #include "accessapi/RpcServer.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/compress/ZlibCompressor.hpp"
 #include "adapters/extractors/BuiltInTextProviders.hpp"
 #include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
@@ -95,8 +96,11 @@ int main(int argc, char** argv) {
                  root + "/triggers.json"))
             triggers->registerTrigger(t);
         access->setTriggerService(triggers);
-        access->setArchiveService(
-            std::make_shared<metafs::ArchiveService>(sqlite, storage));
+        auto archive =
+            std::make_shared<metafs::ArchiveService>(sqlite, storage);
+        if (auto zc = metafs::compress::makeZlibCompressor())
+            archive->setCompressor(zc);  // marc +z (US-39)
+        access->setArchiveService(archive);
         access->setGeoLookup(
             metafs::geo::makeGeonamesLookup(root + "/cities500.txt"));
         auto auth = std::make_shared<metafs::AuthService>(authenticator,
