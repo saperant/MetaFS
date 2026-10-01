@@ -164,10 +164,11 @@ with their ID3 metadata so that I can find "the 90s songs" without opening
 an audio player.
 - **Acceptance**: `mfs put song.mp3` extracts title/artist/album/genre/year;
   `mfs find genre:Pop` returns the song.
-- **Alignment**: Partial — the audio extractor covers `audio/mpeg` with
-  ID3 text frames and `audio.duration` (exact for Xing/Info VBR files,
-  CBR estimate otherwise); `mfind 'audio.duration:5..8min'` works.
-  FLAC/OGG/M4A are still not covered.
+- **Alignment**: Supported — MP3 (ID3 text frames, `audio.duration`
+  exact for Xing/Info VBR, CBR estimate otherwise), WAV, FLAC
+  (STREAMINFO duration + Vorbis comments), Ogg Vorbis/Opus (duration +
+  tags) and M4A/MP4 (mvhd duration); `mfind 'audio.duration:5..8min'`
+  works across all of them.
 
 ### US-25: Recover an accidental overwrite
 As a project juggler, I want to get yesterday's version of my thesis draft
@@ -399,8 +400,8 @@ item in place. This is the model the duplicate-detection stories
 | Recursive import, mtime preserved | Supported | `put -r` |
 | Delta sync incl. remote deletion | Supported | `sync -r [--delete]`; conflict reporting deferred |
 | Full-text search (text/HTML/markdown) | Supported | `find fts:` + inverted index |
-| Full-text search (PDF/EPUB) | Supported | built-in pdftotext/unzip text providers, zero-config |
-| MP3 ID3 metadata + duration | Partial | `audio/mpeg` only (ID3 frames + `audio.duration`); no FLAC/OGG/M4A |
+| Full-text search (PDF/EPUB/Office/ODF) | Supported | built-in pdftotext + unzip text providers (docx/xlsx/pptx/odt/ods/odp), zero-config |
+| Audio metadata + duration | Supported | MP3, WAV, FLAC, Ogg Vorbis/Opus, M4A/MP4 extractors |
 | Ordered collections (playlists) | Supported | `list` key + `collect`/`uncollect`/`collection` (CLI, RPC, Access API) |
 | Citations: DOI/arXiv/ISBN resolve, BibTeX/CSL export | Supported | `cite`, `export` |
 | Related items (symmetric) | Supported | `relate`/`related` |

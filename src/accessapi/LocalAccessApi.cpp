@@ -3,6 +3,7 @@
 #include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
 #include "adapters/compress/ZlibCompressor.hpp"
+#include "adapters/extractors/BuiltInAudioFormats.hpp"
 #include "adapters/extractors/BuiltInTextProviders.hpp"
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
@@ -64,6 +65,8 @@ LocalAccessApi::LocalAccessApi(Options opts) {
     auto extraction =
         std::make_shared<ExtractionService>(items_, storage_);
     for (auto& ex : extract::makeBuiltInExtractors())
+        extraction->registerExtractor(ex);
+    for (auto& ex : extract::makeAudioFormatExtractors())
         extraction->registerExtractor(ex);
     for (auto& ex : extract::loadCommandExtractors(storageRoot_ +
                                                    "/extractors.json"))

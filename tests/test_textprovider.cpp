@@ -274,6 +274,46 @@ TEST(composite_provider_falls_through_on_empty) {
     CHECK_EQ(text, std::string("found it"));
 }
 
+TEST(builtin_office_provider_strips_xml) {
+    // hermetic test: METAFS_UNZIP as a full template (cat %f) feeds the
+    // document XML through the same strip-the-markup pipeline
+    ::setenv("METAFS_UNZIP", "cat %f", 1);
+    auto tp = extract::officeTextProvider();
+    ::unsetenv("METAFS_UNZIP");
+    CHECK(tp != nullptr);
+    const std::string mime =
+        "application/vnd.openxmlformats-officedocument"
+        ".wordprocessingml.document";
+    CHECK(tp->applies(mime));
+    std::string content =
+        "<w:document><w:body><w:p>quarterly report numbers</w:p>"
+        "</w:body></w:document>";
+    std::string text = tp->text(
+        reinterpret_cast<const uint8_t*>(content.data()), content.size(),
+        mime);
+    CHECK_EQ(text, std::string("quarterly report numbers"));
+}
+
+TEST(builtin_office_provider_indexes_docx_fts) {
+    Fixture f;
+    ::setenv("METAFS_UNZIP", "cat %f", 1);
+    f.access->setTextProvider(extract::defaultTextProviders(nullptr));
+    ::unsetenv("METAFS_UNZIP");
+    f.put("report.docx",
+          "<w:document><w:body><w:p>the quarterly memo text</w:p>"
+          "</w:body></w:document>",
+          "application/vnd.openxmlformats-officedocument"
+          ".wordprocessingml.document");
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "memo").size(),
+             static_cast<size_t>(1));
+    // the markup itself is not indexed ("document"/"body" appear only
+    // as element names here)
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "document").size(),
+             static_cast<size_t>(0));
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "body").size(),
+             static_cast<size_t>(0));
+}
+
 }  // namespace
 
 int main() { return metatest::runAll("textprovider"); }

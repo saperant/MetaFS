@@ -1,6 +1,7 @@
 #include "TestMain.hpp"
 
 #include "accessapi/LocalAccessApi.hpp"
+#include "adapters/extractors/BuiltInAudioFormats.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
@@ -45,6 +46,8 @@ struct Fixture {
         access = std::make_shared<AccessService>(sqlite, sqlite, storage);
         extraction = std::make_shared<ExtractionService>(sqlite, storage);
         for (auto& ex : extract::makeBuiltInExtractors())
+            extraction->registerExtractor(ex);
+        for (auto& ex : extract::makeAudioFormatExtractors())
             extraction->registerExtractor(ex);
         access->setExtractionService(extraction);
         access->volumeCreate(adminCtx(), "v");
@@ -538,6 +541,229 @@ TEST(extraction_plugin_end_to_end) {
     CHECK_EQ(meta.getPath("text.words").asInt(0), int64_t(2));
     Json report = api2.itemExtract("v", true, {});
     CHECK(report.isObject());
+}
+
+// ---- audio formats (US-24): WAV, FLAC, Ogg Vorbis, M4A -------------
+
+std::shared_ptr<extract::Extractor> audioExtractorFor(const std::string& mime) {
+    for (auto& ex : extract::makeAudioFormatExtractors())
+        if (ex->applies(mime)) return ex;
+    return nullptr;
+}
+
+std::vector<uint8_t> wavBytes(uint32_t sampleRate, uint16_t channels,
+                              uint16_t bits, uint64_t dataBytes) {
+    uint32_t byteRate = sampleRate * channels * bits / 8;
+    std::vector<uint8_t> d{'R', 'I', 'F', 'F', 0, 0, 0, 0,
+                           'W', 'A', 'V', 'E'};
+    auto le32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) d.push_back(static_cast<uint8_t>(v >> (i * 8)));
+    };
+    auto le16 = [&](int v) {
+        d.push_back(static_cast<uint8_t>(v & 0xFF));
+        d.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    };
+    d.insert(d.end(), {'f', 'm', 't', ' '});
+    le32(16);
+    le16(1);           // PCM
+    le16(channels);
+    le32(sampleRate);
+    le32(byteRate);
+    le16(channels * bits / 8);
+    le16(bits);
+    d.insert(d.end(), {'d', 'a', 't', 'a'});
+    le32(static_cast<uint32_t>(dataBytes));
+    d.resize(d.size() + dataBytes, 0);
+    return d;
+}
+
+std::vector<uint8_t> flacBytes(uint32_t sampleRate, uint16_t channels,
+                               uint16_t bits, uint64_t totalSamples,
+                               const std::vector<std::string>& comments) {
+    std::vector<uint8_t> d{'f', 'L', 'a', 'C'};
+    // STREAMINFO (type 0, last = false): 34-byte body
+    std::vector<uint8_t> info(34, 0);
+    uint64_t packed = (static_cast<uint64_t>(sampleRate) << 44) |
+                     (static_cast<uint64_t>(channels - 1) << 41) |
+                     (static_cast<uint64_t>(bits - 1) << 36) |
+                     (totalSamples & 0xFFFFFFFFFULL);
+    for (int i = 0; i < 8; ++i)
+        info[10 + i] = static_cast<uint8_t>(packed >> ((7 - i) * 8));
+    d.push_back(0x00);
+    d.push_back(0); d.push_back(0); d.push_back(34);
+    d.insert(d.end(), info.begin(), info.end());
+    // VORBIS_COMMENT (type 4)
+    std::vector<uint8_t> body;
+    auto le32b = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) body.push_back(static_cast<uint8_t>(v >> (i * 8)));
+    };
+    le32b(0);  // empty vendor
+    le32b(static_cast<uint32_t>(comments.size()));
+    for (const auto& c : comments) {
+        le32b(static_cast<uint32_t>(c.size()));
+        body.insert(body.end(), c.begin(), c.end());
+    }
+    d.push_back(0x80 | 4);  // type 4, last block
+    d.push_back(static_cast<uint8_t>(body.size() >> 16));
+    d.push_back(static_cast<uint8_t>(body.size() >> 8));
+    d.push_back(static_cast<uint8_t>(body.size()));
+    d.insert(d.end(), body.begin(), body.end());
+    return d;
+}
+
+std::vector<uint8_t> oggPage(uint8_t headerType, uint64_t granule,
+                             const std::vector<uint8_t>& payload) {
+    std::vector<uint8_t> d{'O', 'g', 'g', 'S', 0, headerType};
+    for (int i = 0; i < 8; ++i)
+        d.push_back(static_cast<uint8_t>(granule >> (i * 8)));
+    d.insert(d.end(), {1, 0, 0, 0});   // serial
+    d.insert(d.end(), {0, 0, 0, 0});   // sequence (ignored by us)
+    d.insert(d.end(), {0, 0, 0, 0});   // crc (unchecked by us)
+    // one lacing value when the packet fits, else 255-run + rest
+    size_t n = payload.size();
+    size_t full = n / 255;
+    d.push_back(static_cast<uint8_t>(
+        full + (n % 255 == 0 ? 0 : 1)));
+    if (n % 255 == 0 && full > 0) d[26] = static_cast<uint8_t>(full);
+    for (size_t i = 0; i < full && n > 0; ++i) d.push_back(255);
+    if (n % 255 != 0) d.push_back(static_cast<uint8_t>(n % 255));
+    d.insert(d.end(), payload.begin(), payload.end());
+    return d;
+}
+
+std::vector<uint8_t> oggVorbisBytes(uint32_t sampleRate,
+                                    const std::vector<std::string>& comments,
+                                    uint64_t totalSamples) {
+    // page 0: identification header
+    std::vector<uint8_t> ident{0x01, 'v', 'o', 'r', 'b', 'i', 's'};
+    for (int i = 0; i < 4; ++i) ident.push_back(0);  // version
+    ident.push_back(2);                               // channels
+    for (int i = 0; i < 4; ++i)
+        ident.push_back(static_cast<uint8_t>(sampleRate >> (i * 8)));
+    for (int i = 0; i < 12; ++i) ident.push_back(0);  // bitrates
+    std::vector<uint8_t> out = oggPage(0x02, 0, ident);
+    // page 1: comment header
+    std::vector<uint8_t> com{0x03, 'v', 'o', 'r', 'b', 'i', 's'};
+    auto le32c = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) com.push_back(static_cast<uint8_t>(v >> (i * 8)));
+    };
+    le32c(0);
+    le32c(static_cast<uint32_t>(comments.size()));
+    for (const auto& c : comments) {
+        le32c(static_cast<uint32_t>(c.size()));
+        com.insert(com.end(), c.begin(), c.end());
+    }
+    std::vector<uint8_t> page2 = oggPage(0x00, 0, com);
+    out.insert(out.end(), page2.begin(), page2.end());
+    // page 2: end of stream with the total sample count
+    std::vector<uint8_t> page3 = oggPage(0x04, totalSamples, {});
+    out.insert(out.end(), page3.begin(), page3.end());
+    return out;
+}
+
+std::vector<uint8_t> m4aBytes(uint32_t timescale, uint64_t duration) {
+    auto be32 = [](uint32_t v) {
+        return std::vector<uint8_t>{static_cast<uint8_t>(v >> 24),
+                                    static_cast<uint8_t>(v >> 16),
+                                    static_cast<uint8_t>(v >> 8),
+                                    static_cast<uint8_t>(v)};
+    };
+    auto atom = [&](const char* type, const std::vector<uint8_t>& body) {
+        std::vector<uint8_t> a = be32(static_cast<uint32_t>(8 + body.size()));
+        for (int i = 0; i < 4; ++i) a.push_back(static_cast<uint8_t>(type[i]));
+        a.insert(a.end(), body.begin(), body.end());
+        return a;
+    };
+    // mvhd v0: version+flags(4) creation(4) mod(4) timescale(4) dur(4)
+    std::vector<uint8_t> mvhd(4, 0);
+    for (uint32_t v : {0u, 0u, timescale,
+                       static_cast<uint32_t>(duration & 0xFFFFFFFFULL)}) {
+        std::vector<uint8_t> b = be32(v);
+        mvhd.insert(mvhd.end(), b.begin(), b.end());
+    }
+    std::vector<uint8_t> moov = atom("mvhd", mvhd);
+    std::vector<uint8_t> ftyp = atom("ftyp", {'M', '4', 'A', ' ', 0, 0, 0, 0});
+    ftyp.insert(ftyp.end(), moov.begin(), moov.end());
+    return ftyp;
+}
+
+TEST(extractor_wav_duration) {
+    auto ex = audioExtractorFor("audio/x-wav");
+    CHECK(ex != nullptr);
+    CHECK(ex->applies("audio/x-wav"));
+    CHECK(!ex->applies("audio/mpeg"));
+    // 16000 bytes/s byte rate (8000 Hz, 16-bit mono), 1s of data
+    std::vector<uint8_t> wav = wavBytes(8000, 1, 16, 16000);
+    Json patch = ex->extract(wav.data(), wav.size(), "audio/x-wav");
+    CHECK(patch.get("duration").isNumber());
+    CHECK_EQ(patch.get("duration").asInt(0), 1);
+    // junk is not a wav
+    std::vector<uint8_t> junk{0x00, 0x01, 0x02};
+    Json bad = ex->extract(junk.data(), junk.size(), "audio/x-wav");
+    CHECK_EQ(bad.size(), size_t(0));
+}
+
+TEST(extractor_flac_duration_and_tags) {
+    auto ex = audioExtractorFor("audio/flac");
+    CHECK(ex != nullptr);
+    // 44100 Hz stereo 16-bit, 88200 samples = 2s
+    std::vector<uint8_t> flac =
+        flacBytes(44100, 2, 16, 88200,
+                  {"TITLE=Summer Hit", "ARTIST=The Bands", "GENRE=Pop"});
+    Json patch = ex->extract(flac.data(), flac.size(), "audio/flac");
+    CHECK_EQ(patch.get("duration").asInt(0), 2);
+    CHECK_EQ(patch.get("title").asString(), std::string("Summer Hit"));
+    CHECK_EQ(patch.get("artist").asString(), std::string("The Bands"));
+    CHECK_EQ(patch.get("genre").asString(), std::string("Pop"));
+}
+
+TEST(extractor_ogg_vorbis_duration_and_tags) {
+    auto ex = audioExtractorFor("application/ogg");
+    CHECK(ex != nullptr);
+    // 44100 Hz, 44100 samples = 1s, with tags
+    std::vector<uint8_t> ogg = oggVorbisBytes(
+        44100, {"TITLE=Ogg Song", "ARTIST=Bard"}, 44100);
+    Json patch = ex->extract(ogg.data(), ogg.size(), "application/ogg");
+    CHECK_EQ(patch.get("duration").asInt(0), 1);
+    CHECK_EQ(patch.get("title").asString(), std::string("Ogg Song"));
+    CHECK_EQ(patch.get("artist").asString(), std::string("Bard"));
+}
+
+TEST(extractor_m4a_duration) {
+    auto ex = audioExtractorFor("audio/mp4");
+    CHECK(ex != nullptr);
+    CHECK(ex->applies("video/mp4"));
+    // timescale 1000, duration 5000 = 5s
+    std::vector<uint8_t> m4a = m4aBytes(1000, 5000);
+    Json patch = ex->extract(m4a.data(), m4a.size(), "audio/mp4");
+    CHECK_EQ(patch.get("duration").asInt(0), 5);
+    // junk is not an mp4
+    std::vector<uint8_t> junk(64, 0);
+    Json bad = ex->extract(junk.data(), junk.size(), "audio/mp4");
+    CHECK_EQ(bad.size(), size_t(0));
+}
+
+TEST(extractor_audio_durations_searchable) {
+    Fixture f;
+    // WAV and FLAC durations land in audio.* and match smart ranges
+    std::vector<uint8_t> wav = wavBytes(8000, 1, 16, 16000);  // 1s
+    f.put("tick.wav", wav, "audio/x-wav");
+    std::vector<uint8_t> flac = flacBytes(44100, 2, 16, 88200, {});  // 2s
+    f.put("song.flac", flac, "audio/flac");
+    Json q = Json::makeObject();
+    Json cond = Json::makeObject();
+    cond.set("$gte", 0.5);
+    cond.set("$lte", 1.5);
+    q.set("audio.duration", cond);
+    Json hits = f.access->itemFind(adminCtx(), "v", q, "", false, 0, -1);
+    bool sawWav = false;
+    bool sawFlac = false;
+    for (const auto& h : hits.array()) {
+        if (h.get("name").asString() == "tick.wav") sawWav = true;
+        if (h.get("name").asString() == "song.flac") sawFlac = true;
+    }
+    CHECK(sawWav);
+    CHECK(!sawFlac);  // 2s is outside [0.5, 1.5]
 }
 
 int main() { return metatest::runAll("metadata extraction"); }

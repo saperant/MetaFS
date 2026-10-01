@@ -38,6 +38,13 @@ std::shared_ptr<TextProvider> pdfTextProvider();
 // way. Returns nullptr when the command is not available.
 std::shared_ptr<TextProvider> epubTextProvider();
 
+// Office documents (docx/xlsx/pptx, ODF): ZIP containers of XML, so
+// the same unzip + tag-stripping pipeline as EPUB — full-text search
+// covers word processing, spreadsheets and slides. METAFS_UNZIP
+// overrides the command the same way. Returns nullptr when the command
+// is not available.
+std::shared_ptr<TextProvider> officeTextProvider();
+
 // First provider whose applies() matches wins; the order is the
 // construction order. An empty composite never applies.
 class CompositeTextProvider : public TextProvider {

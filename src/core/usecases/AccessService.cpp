@@ -420,11 +420,24 @@ std::string AccessService::guessMime(const std::string& name) {
     if (ext == "svg") return "image/svg+xml";
     if (ext == "pdf") return "application/pdf";
     if (ext == "epub") return "application/epub+zip";
+    if (ext == "docx") return "application/vnd.openxmlformats-officedocument"
+                               ".wordprocessingml.document";
+    if (ext == "xlsx") return "application/vnd.openxmlformats-officedocument"
+                               ".spreadsheetml.sheet";
+    if (ext == "pptx") return "application/vnd.openxmlformats-officedocument"
+                               ".presentationml.presentation";
+    if (ext == "odt") return "application/vnd.oasis.opendocument.text";
+    if (ext == "ods") return "application/vnd.oasis.opendocument"
+                              ".spreadsheet";
+    if (ext == "odp") return "application/vnd.oasis.opendocument"
+                              ".presentation";
     if (ext == "zip") return "application/zip";
     if (ext == "gz") return "application/gzip";
     if (ext == "tar") return "application/x-tar";
     if (ext == "mp3") return "audio/mpeg";
-    if (ext == "ogg") return "application/ogg";
+    if (ext == "flac") return "audio/flac";
+    if (ext == "m4a") return "audio/mp4";
+    if (ext == "oga" || ext == "ogg") return "application/ogg";
     if (ext == "ogv") return "video/ogg";
     if (ext == "mp4") return "video/mp4";
     if (ext == "webm") return "video/webm";

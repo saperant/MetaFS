@@ -163,16 +163,52 @@ std::shared_ptr<TextProvider> pdfTextProvider() {
 }
 
 std::shared_ptr<TextProvider> epubTextProvider() {
-    // same rule for METAFS_UNZIP; the default prints every (X)HTML
-    // member, tags are stripped in-process
-    std::string spec =
-        envOr("METAFS_UNZIP",
-              "unzip -p %f '*.xhtml' '*.html' '*.htm'");
+    // METAFS_UNZIP is a full command template when it contains %f,
+    // otherwise a binary name (the default prints every (X)HTML
+    // member; tags are stripped in-process)
+    std::string spec = envOr("METAFS_UNZIP", "unzip");
+    if (spec.find("%f") == std::string::npos)
+        spec += " -p %f '*.xhtml' '*.html' '*.htm'";
     if (!commandExists(firstWord(spec))) return nullptr;
     auto inner = std::make_shared<CommandTextProvider>(
         std::vector<std::string>{"application/epub+zip", "application/epub"},
         spec);
     return std::make_shared<HtmlStrippingTextProvider>(inner);
+}
+
+std::shared_ptr<TextProvider> officeTextProvider() {
+    // every format is a zip of XML members; unzip prints them, the
+    // wrapper strips the markup (shared strings for xlsx carry the
+    // cell text; slides print in order)
+    struct Spec {
+        const char* mime;
+        const char* members;
+    };
+    static const Spec kSpecs[] = {
+        {"application/vnd.openxmlformats-officedocument"
+         ".wordprocessingml.document", "word/document.xml"},
+        {"application/vnd.openxmlformats-officedocument"
+         ".spreadsheetml.sheet", "xl/sharedStrings.xml"},
+        {"application/vnd.openxmlformats-officedocument"
+         ".presentationml.presentation", "ppt/slides/slide*.xml"},
+        {"application/vnd.oasis.opendocument.text", "content.xml"},
+        {"application/vnd.oasis.opendocument.spreadsheet", "content.xml"},
+        {"application/vnd.oasis.opendocument.presentation", "content.xml"},
+    };
+    std::string cmd = envOr("METAFS_UNZIP", "unzip");
+    bool fullTemplate = cmd.find("%f") != std::string::npos;
+    if (!commandExists(firstWord(cmd))) return nullptr;
+    std::vector<std::shared_ptr<TextProvider>> formats;
+    for (const auto& spec : kSpecs) {
+        std::string command = fullTemplate
+                                  ? cmd
+                                  : cmd + " -p %f '" + spec.members + "'";
+        auto inner = std::make_shared<CommandTextProvider>(
+            std::vector<std::string>{spec.mime}, command);
+        formats.push_back(
+            std::make_shared<HtmlStrippingTextProvider>(inner));
+    }
+    return std::make_shared<CompositeTextProvider>(std::move(formats));
 }
 
 CompositeTextProvider::CompositeTextProvider(
@@ -203,6 +239,7 @@ std::shared_ptr<TextProvider> defaultTextProviders(
     if (admin) chain.push_back(std::move(admin));
     if (auto pdf = pdfTextProvider()) chain.push_back(pdf);
     if (auto epub = epubTextProvider()) chain.push_back(epub);
+    if (auto office = officeTextProvider()) chain.push_back(office);
     return std::make_shared<CompositeTextProvider>(std::move(chain));
 }
 

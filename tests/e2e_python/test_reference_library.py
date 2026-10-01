@@ -202,6 +202,35 @@ def test_reference_shared_across_projects(harness):
 
 
 # =============================================================================
+# US-23 (office documents): full-text search over DOCX
+# =============================================================================
+
+def test_us23_office_document_fulltext(harness):
+    """Office documents are zip containers of XML: the built-in office
+    provider extracts their text, so find fts: covers them."""
+    require_command("unzip")
+    volume = "officevol"
+    assert harness.create_volume(volume)
+
+    doc = os.path.join(harness.temp_dir, "notes.docx")
+    with zipfile.ZipFile(doc, "w") as z:
+        z.writestr("word/document.xml",
+                   "<w:document><w:body><w:p>meeting notes about the "
+                   "renovation budget</w:p></w:body></w:document>")
+    harness.put_file(volume, doc, "notes.docx")
+    assert find_uid(harness, volume, "notes.docx")
+
+    result = harness.run_cli(
+        ["--volume", volume, "find", "fts:budget"], check=False)
+    assert "notes.docx" in result.stdout, \
+        f"DOCX full text not searchable: {result.stdout}"
+    # the markup is not indexed
+    result = harness.run_cli(
+        ["--volume", volume, "find", "fts:w:p"], check=False)
+    assert "notes.docx" not in result.stdout, result.stdout
+
+
+# =============================================================================
 # Test Runner
 # =============================================================================
 
@@ -218,6 +247,8 @@ def run_tests():
          lambda: test_us23_pdf_fulltext_search(harness)),
         ("US-23: EPUB full-text search",
          lambda: test_us23_epub_fulltext_search(harness)),
+        ("US-23: Office document (DOCX) full-text search",
+         lambda: test_us23_office_document_fulltext(harness)),
         ("US-23/20: shared references, per-project views",
          lambda: test_reference_shared_across_projects(harness)),
     ]

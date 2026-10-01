@@ -2,6 +2,7 @@
 #include "accessapi/RpcServer.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/compress/ZlibCompressor.hpp"
+#include "adapters/extractors/BuiltInAudioFormats.hpp"
 #include "adapters/extractors/BuiltInTextProviders.hpp"
 #include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
@@ -72,6 +73,8 @@ int main(int argc, char** argv) {
         auto extraction =
             std::make_shared<metafs::ExtractionService>(sqlite, storage);
         for (auto& ex : metafs::extract::makeBuiltInExtractors())
+            extraction->registerExtractor(ex);
+        for (auto& ex : metafs::extract::makeAudioFormatExtractors())
             extraction->registerExtractor(ex);
         for (auto& ex : metafs::extract::loadCommandExtractors(
                  root + "/extractors.json"))

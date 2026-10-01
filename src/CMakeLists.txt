@@ -74,6 +74,7 @@ metafs_warnings(metafs_cli)
 # Metadata extractors (built-in handlers + external command plugins)
 add_library(metafs_extractors
   adapters/extractors/BuiltInExtractors.cpp
+  adapters/extractors/BuiltInAudioFormats.cpp
   adapters/extractors/CommandTextProvider.cpp
   adapters/extractors/BuiltInTextProviders.cpp
   adapters/extractors/CommandCitationProvider.cpp

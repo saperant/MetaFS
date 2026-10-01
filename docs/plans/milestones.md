@@ -174,7 +174,10 @@ the storage address. Consequences:
   Storage, Access, Auth) are designed so these can be added without core
   changes.
 
-Previously listed here but since implemented: the `marc` +z modifier
+Previously listed here but since implemented: audio extraction for
+WAV/FLAC/Ogg/M4A (durations + container tags, US-24), full-text search
+over Office/ODF documents (docx/xlsx/pptx/odt/ods/odp via the
+built-in unzip text provider, US-23), the `marc` +z modifier
 (real zlib compression behind a Compressor port, MARCZ archive magic),
 MP3 `audio.duration` extraction (Xing/Info VBR aware), the trigger
 system (`src/adapters/triggers`), semantic analysis
