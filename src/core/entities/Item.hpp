@@ -33,35 +33,6 @@ public:
     bool deleted() const { return deleted_; }
     void setDeleted(bool d) { deleted_ = d; }
 
-    Json tags() const { return meta_.get("tags"); }
-    void addTag(const std::string& tag) {
-        Json t = meta_.get("tags");
-        if (!t.isArray()) t = Json::makeArray();
-        for (const auto& e : t.array())
-            if (e.isString() && e.asString() == tag) return;
-        t.push(tag);
-        meta_.set("tags", t);
-    }
-    void removeTag(const std::string& tag) {
-        Json t = meta_.get("tags");
-        if (!t.isArray()) return;
-        Json out = Json::makeArray();
-        for (const auto& e : t.array())
-            if (!(e.isString() && e.asString() == tag)) out.push(e);
-        if (out.size() == 0)
-            meta_.remove("tags");
-        else
-            meta_.set("tags", out);
-    }
-    void setTags(const std::vector<std::string>& tags) {
-        Json out = Json::makeArray();
-        for (const auto& t : tags) out.push(t);
-        if (out.size() == 0)
-            meta_.remove("tags");
-        else
-            meta_.set("tags", out);
-    }
-
 private:
     std::string uid_;
     Json meta_;

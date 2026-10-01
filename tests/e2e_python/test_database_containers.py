@@ -99,11 +99,10 @@ def get_mfs_cli():
 class DatabaseContainer:
     """Base class for database containers."""
     
-    def __init__(self, image, ports, environment=None, volumes=None):
+    def __init__(self, image, ports, environment=None):
         self.image = image
         self.ports = ports or {}
         self.environment = environment or {}
-        self.volumes = volumes or {}
         self.container = None
         self.host = "localhost"
         self.exposed_ports = {}
@@ -491,7 +490,98 @@ def test_postgres_item_operations():
         
         # Clean up
         harness.run_cli(["volume", "drop", "pg_test"])
-        
+
+        return True
+    except Exception as e:
+        if strict_mode():
+            raise
+        print(f"  ⚠ PostgreSQL test failed (expected if adapter not implemented): {e}")
+        return True
+    finally:
+        harness.cleanup()
+
+
+def test_postgres_metadata_operations():
+    """Test metadata set/get/find with PostgreSQL backend."""
+    print("\n=== Testing PostgreSQL Metadata Operations ===")
+
+    if not TESTCONTAINERS_AVAILABLE:
+        print("  ⊘ Testcontainers not available, skipping PostgreSQL tests")
+        return True
+    if not check_docker_available():
+        print("  ⊘ Docker not available, skipping PostgreSQL tests")
+        return True
+
+    try:
+        import psycopg2
+    except ImportError:
+        print("  ⊘ psycopg2 not installed, skipping PostgreSQL tests")
+        return True
+
+    harness = MetaFSDatabaseTestHarness(db_type="postgres")
+
+    try:
+        harness.run_cli(["volume", "create", "pg_meta"])
+
+        test_file = os.path.join(harness.temp_dir, "photo.jpg")
+        with open(test_file, "wb") as f:
+            f.write(b'\xff\xd8\xff\xe0\x00\x10JFIF\x00')
+            f.write(b"Test JPEG")
+
+        result = harness.run_cli(["--volume", "pg_meta", "put", test_file,
+                                  "photo.jpg"])
+        if result.returncode != 0:
+            print(f"  ⚠ PostgreSQL item put: {result.stderr}")
+            if strict_mode():
+                raise AssertionError(
+                    "PostgreSQL item put failed in strict mode "
+                    "(the adapter should be built): " + result.stderr)
+            print("  ℹ PostgreSQL adapter not implemented in this build")
+            return True
+
+        uid = result.stdout.split("uid=")[1].split()[0]
+
+        # Set metadata
+        result = harness.run_cli([
+            "--volume", "pg_meta", "meta",
+            "--author=John Doe", "--camera=Canon",
+            uid
+        ])
+        if result.returncode != 0:
+            if strict_mode():
+                raise
+            print(f"  ⚠ Metadata set failed: {result.stderr}")
+            return True
+        print("  ✓ Metadata set")
+
+        # Get metadata
+        result = harness.run_cli(["--volume", "pg_meta", "meta", "-j", uid])
+        if result.returncode != 0:
+            if strict_mode():
+                raise
+            print(f"  ⚠ Metadata get failed: {result.stderr}")
+            return True
+        meta = json.loads(result.stdout)
+        if meta.get("author") != "John Doe" or meta.get("camera") != "Canon":
+            raise AssertionError(f"Metadata mismatch: {meta}")
+        print("  ✓ Metadata retrieved correctly")
+
+        # Query by metadata
+        result = harness.run_cli(["--volume", "pg_meta", "find",
+                                  "author:John Doe", "-j"])
+        if result.returncode != 0:
+            if strict_mode():
+                raise
+            print(f"  ⚠ Find by metadata failed: {result.stderr}")
+            return True
+        items = json.loads(result.stdout)
+        if len(items) < 1:
+            raise AssertionError("No items found by query")
+        print(f"  ✓ Query found {len(items)} item(s)")
+
+        # Clean up
+        harness.run_cli(["volume", "drop", "pg_meta"])
+
         return True
     except Exception as e:
         if strict_mode():
@@ -753,6 +843,7 @@ def run_tests(db_type=None):
         # MetaFS integration tests (will fail until adapters are implemented)
         ("PostgreSQL Volume Operations", test_postgres_volume_operations),
         ("PostgreSQL Item Operations", test_postgres_item_operations),
+        ("PostgreSQL Metadata Operations", test_postgres_metadata_operations),
         ("MariaDB Volume Operations", test_mariadb_volume_operations),
         ("MariaDB Item Operations", test_mariadb_item_operations),
     ]

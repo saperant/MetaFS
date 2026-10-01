@@ -322,7 +322,6 @@ private:
                   int wantBits);
     void indexItemText(const std::string& vol, const Item& item);
     bool matchesMode(const AuthContext& ctx, const Item& item, int64_t wantBits);
-    std::string storagePath(const std::string& hash) const;
     int64_t userUsage(const std::string& username, int64_t* itemCount);
     void checkQuota(const std::string& username, int64_t addBytes);
 

@@ -89,19 +89,6 @@ TEST(query_rejects_unknown_operator) {
     CHECK(threw);
 }
 
-TEST(item_tags) {
-    Json meta = Json::makeObject();
-    meta.set("name", "x.jpg");
-    Item item(meta);
-    item.addTag("red");
-    item.addTag("blue");
-    item.addTag("red");  // duplicate ignored
-    CHECK_EQ(item.tags().array().size(), size_t(2));
-    item.removeTag("red");
-    CHECK_EQ(item.tags().array().size(), size_t(1));
-    CHECK_EQ(item.tags().array()[0].asString(), std::string("blue"));
-}
-
 TEST(json_dump_escapes_and_control_characters) {
     Json j = Json::makeObject();
     j.set("esc", std::string("quote\" back\\slash \b\f\n\r\t end"));

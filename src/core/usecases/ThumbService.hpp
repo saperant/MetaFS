@@ -32,12 +32,9 @@ public:
                  std::shared_ptr<thumb::ThumbGenerator> generator,
                  int maxDim = 256);
 
-    void setMaxDim(int dim) { maxDim_ = dim; }
-    int maxDim() const { return maxDim_; }
     // Pad-to-square mode: thumbnails are centered on a square canvas so
     // gallery grids line up (personas P3). Off by default.
     void setPadToSquare(bool pad) { padToSquare_ = pad; }
-    bool padToSquare() const { return padToSquare_; }
     // Poster provider (personas P3: video poster frames): when the
     // built-in generator cannot decode a mime (video/*), the provider
     // extracts a still frame which is then scaled like any image.
