@@ -30,6 +30,10 @@ public:
     int readFile(const std::string& path, char* buf, size_t size, off_t off);
     int writeFile(const std::string& path, const char* buf, size_t size,
                   off_t off);
+    // Flush the open write buffer (or the pending mknod/create) for path
+    // and store the item: the deferred write model materializes items
+    // here, not on create/write.
+    int release(const std::string& path);
     int removeFile(const std::string& path);
     int removeDir(const std::string& path);
     int renameItem(const std::string& from, const std::string& to);
