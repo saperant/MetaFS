@@ -172,6 +172,12 @@ bool PgAccessApi::itemGet(const std::string& vol, const std::string& uid,
     return access_->itemGet(ambientContext(), vol, uid, dstPath);
 }
 
+bool PgAccessApi::itemGetContent(
+    const std::string& vol, const std::string& uid,
+    const std::function<void(const uint8_t*, int64_t)>& sink) {
+    return access_->itemGetContent(ambientContext(), vol, uid, sink);
+}
+
 Json PgAccessApi::itemMeta(const std::string& vol, const std::string& uid) {
     return access_->itemMeta(ambientContext(), vol, uid);
 }
