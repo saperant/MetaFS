@@ -75,6 +75,7 @@ metafs_warnings(metafs_cli)
 add_library(metafs_extractors
   adapters/extractors/BuiltInExtractors.cpp
   adapters/extractors/CommandTextProvider.cpp
+  adapters/extractors/BuiltInTextProviders.cpp
   adapters/extractors/CommandCitationProvider.cpp
   adapters/extractors/CommandSemanticsProvider.cpp)
 target_include_directories(metafs_extractors PUBLIC ${CMAKE_SOURCE_DIR}/src)

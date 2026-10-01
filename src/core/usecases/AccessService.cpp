@@ -406,6 +406,7 @@ std::string AccessService::guessMime(const std::string& name) {
     if (ext == "gif") return "image/gif";
     if (ext == "svg") return "image/svg+xml";
     if (ext == "pdf") return "application/pdf";
+    if (ext == "epub") return "application/epub+zip";
     if (ext == "zip") return "application/zip";
     if (ext == "gz") return "application/gzip";
     if (ext == "tar") return "application/x-tar";

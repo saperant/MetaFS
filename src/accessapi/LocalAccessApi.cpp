@@ -2,6 +2,7 @@
 
 #include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
+#include "adapters/extractors/BuiltInTextProviders.hpp"
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
@@ -67,10 +68,11 @@ LocalAccessApi::LocalAccessApi(Options opts) {
                                                    "/extractors.json"))
         extraction->registerExtractor(ex);
     access_->setExtractionService(extraction);
-    // Full-text beyond plain text (personas P2 12): admin-configured
-    // external text command (METAFS_TEXT_CMD) for PDFs / OCR.
-    if (auto tp = extract::textProviderFromEnv())
-        access_->setTextProvider(tp);
+    // Full-text beyond plain text (personas P2 12): the admin-configured
+    // external text command (METAFS_TEXT_CMD) first, then the built-in
+    // PDF (pdftotext) and EPUB (unzip) providers when installed.
+    access_->setTextProvider(
+        extract::defaultTextProviders(extract::textProviderFromEnv()));
     if (auto sp = extract::semanticsProviderFromEnv())
         access_->setSemanticsProvider(sp);
     if (auto cp = extract::citationProviderFromEnv())

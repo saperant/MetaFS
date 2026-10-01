@@ -1,6 +1,7 @@
 #include "accessapi/LocalAccessApi.hpp"
 #include "accessapi/RpcServer.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/extractors/BuiltInTextProviders.hpp"
 #include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
@@ -75,8 +76,8 @@ int main(int argc, char** argv) {
                  root + "/extractors.json"))
             extraction->registerExtractor(ex);
         access->setExtractionService(extraction);
-        if (auto tp = metafs::extract::textProviderFromEnv())
-            access->setTextProvider(tp);
+        access->setTextProvider(metafs::extract::defaultTextProviders(
+            metafs::extract::textProviderFromEnv()));
         if (auto sp = metafs::extract::semanticsProviderFromEnv())
             access->setSemanticsProvider(sp);
         if (auto cp = metafs::extract::citationProviderFromEnv())

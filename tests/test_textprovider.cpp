@@ -1,5 +1,6 @@
 #include "TestMain.hpp"
 
+#include "adapters/extractors/BuiltInTextProviders.hpp"
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
@@ -158,6 +159,119 @@ TEST(text_provider_rerun_replaces_index) {
              static_cast<size_t>(0));
     CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "secondphrase").size(),
              static_cast<size_t>(1));
+}
+
+TEST(strip_html_removes_markup) {
+    CHECK_EQ(extract::stripHtml("<html><body><p>hello &amp; world</p>"
+                               "</body></html>"),
+             std::string("hello & world"));
+    // script and style blocks disappear entirely
+    CHECK_EQ(extract::stripHtml("<p>before<script>var x = 1;"
+                               "</script>after</p>"),
+             std::string("beforeafter"));
+    CHECK_EQ(extract::stripHtml("<style>body { color: red }</style>"
+                               "<p>kept</p>"),
+             std::string("kept"));
+    // tag attributes and entities, whitespace collapsed
+    CHECK_EQ(extract::stripHtml("<a href=\"x\">A&nbsp;B</a>   <b>C</b>"),
+             std::string("A B C"));
+    CHECK_EQ(extract::stripHtml("&#65;&#x42;"), std::string("AB"));
+    // a span close tag must not end a script block
+    CHECK_EQ(extract::stripHtml("<script>a</script><span>s</span>"),
+             std::string("s"));
+}
+
+TEST(builtin_pdf_provider_overridable_command) {
+    Fixture f;
+    // hermetic test: METAFS_PDFTOTEXT replaces the pdftotext binary with
+    // cat, so the raw content becomes the extracted text
+    ::setenv("METAFS_PDFTOTEXT", "cat %f", 1);
+    auto tp = extract::pdfTextProvider();
+    ::unsetenv("METAFS_PDFTOTEXT");
+    CHECK(tp != nullptr);
+    CHECK(tp->applies("application/pdf"));
+    CHECK(!tp->applies("image/png"));
+    std::string content = "vapor barrier instructions";
+    std::string text = tp->text(
+        reinterpret_cast<const uint8_t*>(content.data()), content.size(),
+        "application/pdf");
+    CHECK_EQ(text, std::string("vapor barrier instructions"));
+}
+
+TEST(builtin_epub_provider_strips_html) {
+    Fixture f;
+    // hermetic test: METAFS_UNZIP replaces unzip with cat; the "epub"
+    // content is raw XHTML that must be stripped before indexing
+    ::setenv("METAFS_UNZIP", "cat %f", 1);
+    auto tp = extract::epubTextProvider();
+    ::unsetenv("METAFS_UNZIP");
+    CHECK(tp != nullptr);
+    CHECK(tp->applies("application/epub+zip"));
+    std::string content =
+        "<html><body><p>chapter one text</p></body></html>";
+    std::string text = tp->text(
+        reinterpret_cast<const uint8_t*>(content.data()), content.size(),
+        "application/epub+zip");
+    CHECK_EQ(text, std::string("chapter one text"));
+}
+
+TEST(builtin_providers_index_pdf_and_epub_fts) {
+    Fixture f;
+    // end to end through the AccessService FTS path with the built-in
+    // providers wired the way LocalAccessApi wires them
+    ::setenv("METAFS_PDFTOTEXT", "cat %f", 1);
+    ::setenv("METAFS_UNZIP", "cat %f", 1);
+    f.access->setTextProvider(extract::defaultTextProviders(nullptr));
+    ::unsetenv("METAFS_PDFTOTEXT");
+    ::unsetenv("METAFS_UNZIP");
+    f.put("paper.pdf", "the vapor barrier study", "application/pdf");
+    f.put("book.epub", "<p>the vapor barrier chapter</p>",
+          "application/epub+zip");
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "vapor").size(),
+             static_cast<size_t>(2));
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "barrier").size(),
+             static_cast<size_t>(2));
+    // markup words are not indexed from the epub
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "html").size(),
+             static_cast<size_t>(0));
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "chapter").size(),
+             static_cast<size_t>(1));
+}
+
+TEST(composite_provider_precedence) {
+    Fixture f;
+    // an admin provider wins over the built-ins for its mimes; the
+    // built-ins still serve other mimes
+    ::setenv("METAFS_PDFTOTEXT", "cat %f", 1);
+    ::setenv("METAFS_UNZIP", "cat %f", 1);
+    auto admin = std::make_shared<extract::CommandTextProvider>(
+        std::vector<std::string>{"application/pdf"}, "printf 'admin text'");
+    f.access->setTextProvider(extract::defaultTextProviders(admin));
+    ::unsetenv("METAFS_PDFTOTEXT");
+    ::unsetenv("METAFS_UNZIP");
+    f.put("a.pdf", "ignored raw pdf content", "application/pdf");
+    f.put("b.epub", "<p>epub words</p>", "application/epub+zip");
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "admin").size(),
+             static_cast<size_t>(1));
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "ignored").size(),
+             static_cast<size_t>(0));
+    CHECK_EQ(f.access->itemFullTextSearch(f.ctx, "v", "epub").size(),
+             static_cast<size_t>(1));
+}
+
+TEST(composite_provider_falls_through_on_empty) {
+    // a provider that yields nothing must not shadow the next one
+    // (e.g. a scanned PDF with no text layer before an OCR fallback)
+    auto miss = std::make_shared<extract::CommandTextProvider>(
+        std::vector<std::string>{"application/pdf"}, "true");
+    auto hit = std::make_shared<extract::CommandTextProvider>(
+        std::vector<std::string>{"application/pdf"}, "printf 'found it'");
+    extract::CompositeTextProvider comp({miss, hit});
+    std::string content = "binary";
+    std::string text = comp.text(
+        reinterpret_cast<const uint8_t*>(content.data()), content.size(),
+        "application/pdf");
+    CHECK_EQ(text, std::string("found it"));
 }
 
 }  // namespace
