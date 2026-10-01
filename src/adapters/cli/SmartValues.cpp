@@ -640,6 +640,9 @@ Json termToQuery(const std::string& term) {
             return q;
         }
     }
+    // tag is the natural spelling of the tags key (US-19:
+    // "mfs find tag:proj/thesis")
+    if (key == "tag") key = "tags";
     // fts special key
     if (key == "fts") {
         Json q = Json::makeObject();

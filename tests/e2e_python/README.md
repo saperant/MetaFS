@@ -50,6 +50,23 @@ The tests are based on user stories documented in `user_stories.md`. Each test c
 6. **Bug Regression Tests**:
    - Tests for specific bugs that have been fixed
    - Ensures bugs don't reappear
+7. **Project Workflow** (`test_project_workflow.py`, persona P1):
+   - Project tags (US-19), recursive import (US-21), delta sync (US-22)
+   - Version recovery after an accidental overwrite (US-25)
+   - FUSE tag views on a daemonized mount: the `.tags` tree and
+     `.tagviews.json` view paths (US-20)
+   - Regression for the daemonized-mount fork/WAL fix: CLI writes made
+     while the mount is live must be visible to the mount
+
+8. **Playlist Workflow** (`test_playlist_workflow.py`, persona P4):
+   - MP3 metadata and duration extraction (US-24)
+   - Tag search and content-addressed duplicate handling (US-35)
+   - Ordered playlists with a total-duration report (US-36, US-37)
+
+9. **Reference Library** (`test_reference_library.py`, US-23):
+   - Full-text search over PDFs (needs `pdftotext`) and EPUBs
+     (needs `unzip`); skips with a message when the tool is missing
+   - Shared references visible per project via saved searches
 
 ## Running Tests
 
@@ -82,7 +99,10 @@ python3 test_cli_operations.py && \
   python3 test_fuse_operations.py && \
   python3 test_network_operations.py && \
   python3 test_web_operations.py && \
-  python3 test_metadata_operations.py
+  python3 test_metadata_operations.py && \
+  python3 test_project_workflow.py && \
+  python3 test_playlist_workflow.py && \
+  python3 test_reference_library.py
 
 # Run specific test module
 python3 -m pytest test_cli_operations.py::test_us1_add_file_via_cli -v

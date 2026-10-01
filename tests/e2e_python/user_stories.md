@@ -422,16 +422,16 @@ web, and Postgres operations mechanically. The persona stories above call
 for workflow-level e2e tests that exercise features in combination, in
 the single-user local model (no network auth):
 
-| Suite (proposed) | Stories | Prereq |
+| Suite | Stories | Status |
 |---|---|---|
-| `test_project_workflow.py` | US-19, 20, 21, 22, 25 | none; mount a daemonized `metafs-fuse` and exercise `.tags` + `.tagviews.json` (regression for the fork/WAL fix) |
-| `test_reference_library.py` | US-23 | none (built-in extraction); needs pdftotext/unzip installed |
-| `test_playlist_workflow.py` | US-24, 35, 36, 37 | duration extraction |
-| `test_research_workflow.py` | US-26..30 | none (cite resolution needs network; gate on availability) |
-| `test_photo_geo_workflow.py` | US-31..34, 42..44 | Geonames data configured |
-| `test_backup_recovery.py` | US-39, 40, 45..48 | none |
+| `test_project_workflow.py` | US-19, 20, 21, 22, 25 + the fork/WAL daemonized-mount regression | done |
+| `test_reference_library.py` | US-23 + saved-search project views | done (needs pdftotext/unzip installed; skips otherwise) |
+| `test_playlist_workflow.py` | US-24, 35, 36, 37 | done |
+| `test_research_workflow.py` | US-26..30 | open (cite resolution needs network; gate on availability) |
+| `test_photo_geo_workflow.py` | US-31..34, 42..44 | open (Geonames data configured) |
+| `test_backup_recovery.py` | US-39, 40, 45..48 | open (no external dependencies — good next pick) |
 
-Suggested order: land the four gaps, then write `test_project_workflow.py`
-and `test_backup_recovery.py` first (no external dependencies), then the
-extractor-dependent suites. The alpha acceptance bar for each persona is:
-its workflow suite passing in a single volume with `authEnabled=false`.
+The alpha acceptance bar for each persona is: its workflow suite passing
+in a single volume with `authEnabled=false`. Two of the persona suites
+(`test_research_workflow.py`, `test_photo_geo_workflow.py`) plus the
+backup suite remain.

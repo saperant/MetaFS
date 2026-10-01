@@ -636,6 +636,27 @@ TEST(cli_export_citations) {
     CHECK(f.run({"export"}) != 0);
 }
 
+// tag: is an alias for the tags key (US-19)
+TEST(cli_tag_key_alias) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/a.txt", "alpha");
+    CHECK_EQ(f.run({"put", src + "/a.txt"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string uid;
+    for (const auto& it : listed.array())
+        if (it.get("name").asString() == "a.txt")
+            uid = it.get("uid").asString();
+    CHECK(!uid.empty());
+    CHECK_EQ(f.run({"tag", "+proj/thesis", uid}), 0);
+
+    // both spellings find the tagged item
+    std::string out = f.runCapture({"find", "tag:proj/thesis"});
+    CHECK(out.find("a.txt") != std::string::npos);
+    out = f.runCapture({"find", "tags:proj/thesis"});
+    CHECK(out.find("a.txt") != std::string::npos);
+}
+
 // collect/uncollect/collection (US-36): ordered playlists via the CLI
 TEST(cli_collection_commands) {
     Fixture f;

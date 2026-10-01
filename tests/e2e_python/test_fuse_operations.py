@@ -70,8 +70,14 @@ class FuseTestHarness:
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir, ignore_errors=True)
     
-    def start_fuse(self, volume, timeout=10):
-        """Start a FUSE mount for the given volume."""
+    def start_fuse(self, volume, timeout=10, foreground=True):
+        """Start a FUSE mount for the given volume.
+
+        With foreground=True the daemon runs with -f (no fork); with
+        foreground=False it daemonizes the way a user mount does —
+        libfuse forks, which is the path the fork/WAL regression test
+        needs to exercise.
+        """
         # Create volume first using CLI
         cli = get_mfs_cli()
         result = subprocess.run(
@@ -83,17 +89,18 @@ class FuseTestHarness:
         )
         if result.returncode != 0:
             raise RuntimeError(f"Failed to create volume: {result.stderr}")
-        
+
         # Start FUSE mount
         cmd = [
             self.mfs_fuse,
             "--volume=" + volume,
             self.mount_point
         ]
-        
+
         # Add -f (foreground)
-        cmd.extend(["-f"])
-        
+        if foreground:
+            cmd.extend(["-f"])
+
         self.fuse_process = subprocess.Popen(
             cmd,
             env=self.env,
@@ -101,7 +108,7 @@ class FuseTestHarness:
             stderr=subprocess.PIPE,
             text=True
         )
-        
+
         # Wait for the mount to be ready: the directory itself is always
         # listable, so "ls works" says nothing — require a real mount
         start_time = time.time()
@@ -110,7 +117,9 @@ class FuseTestHarness:
             if os.path.ismount(self.mount_point):
                 mounted = True
                 break
-            if self.fuse_process.poll() is not None:
+            # a daemonized mount's launcher process exits right after
+            # the fork; only a foreground daemon exiting means failure
+            if foreground and self.fuse_process.poll() is not None:
                 _, stderr = self.fuse_process.communicate()
                 raise RuntimeError(f"FUSE process exited early: {stderr}")
             time.sleep(0.1)
@@ -138,15 +147,19 @@ class FuseTestHarness:
             finally:
                 self.fuse_process = None
         
-        # Try to unmount if needed
-        try:
-            subprocess.run(
-                ["fusermount", "-u", self.mount_point],
-                capture_output=True,
-                timeout=5
-            )
-        except:
-            pass
+        # Try to unmount if needed (fusermount3 first, then the lazy
+        # fallback so a wedged daemon cannot leave a stale mount behind)
+        for args in (["-u"], ["-u", "-z"]):
+            try:
+                result = subprocess.run(
+                    ["fusermount"] + args + [self.mount_point],
+                    capture_output=True,
+                    timeout=5
+                )
+                if not os.path.ismount(self.mount_point):
+                    break
+            except Exception:
+                pass
     
     def is_mounted(self):
         """Check if the mount point is active."""
