@@ -34,10 +34,24 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 try:
     from testcontainers.core.container import DockerContainer
-    from testcontainers.core.waiting_utils import wait_for
     TESTCONTAINERS_AVAILABLE = True
 except ImportError:
     TESTCONTAINERS_AVAILABLE = False
+
+
+def wait_until(condition, timeout=30, interval=1):
+    """Poll a condition until it holds or the timeout expires.
+
+    testcontainers 4.x dropped the timeout/interval arguments from
+    wait_for(), so this local helper keeps the retry loop under our
+    control.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if condition():
+            return True
+        time.sleep(interval)
+    return condition()
 
 
 def strict_mode():
@@ -107,15 +121,16 @@ class DatabaseContainer:
         
         self.container = DockerContainer(
             image=self.image,
-            ports=self.ports,
-            environment=self.environment,
-            volumes=self.volumes
+            env={str(k): str(v) for k, v in self.environment.items()},
+            ports=[int(p.split("/")[0]) for p in self.ports],
         )
         self.container.start()
-        
-        # Get the exposed ports
-        for container_port, host_port in self.container.get_exposed_ports().items():
-            self.exposed_ports[container_port] = host_port
+
+        # Get the exposed ports (testcontainers >= 4: get_exposed_port)
+        for container_port in self.ports:
+            self.exposed_ports[container_port] = self.container.get_exposed_port(
+                int(container_port.split("/")[0])
+            )
     
     def stop(self):
         """Stop and remove the container."""
@@ -172,7 +187,7 @@ class PostgreSQLContainer(DatabaseContainer):
             except (OperationalError, ImportError):
                 return False
         
-        wait_for(check_connection, timeout=30, interval=1)
+        wait_until(check_connection, timeout=30, interval=1)
     
     def get_connection_string(self):
         """Get PostgreSQL connection string."""
@@ -238,7 +253,7 @@ class MariaDBContainer(DatabaseContainer):
                 except (Error, ImportError):
                     return False
             
-            wait_for(check_connection, timeout=30, interval=1)
+            wait_until(check_connection, timeout=30, interval=1)
         except ImportError:
             # Try pymysql
             try:
@@ -259,7 +274,7 @@ class MariaDBContainer(DatabaseContainer):
                     except Exception:
                         return False
                 
-                wait_for(check_connection, timeout=30, interval=1)
+                wait_until(check_connection, timeout=30, interval=1)
             except ImportError:
                 raise ImportError(
                     "Neither mysql-connector-python nor pymysql is installed. "
