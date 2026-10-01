@@ -211,7 +211,7 @@ public:
                     parseCommentTags(payload + 8, payloadLen - 8, patch);
             }
             ++pageIndex;
-            pos = (payload - d) + payloadLen;
+            pos = static_cast<size_t>(payload - d) + payloadLen;
         }
         if (sampleRate > 0 && maxGranule > 0)
             patch.set("duration",

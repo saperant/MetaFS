@@ -587,7 +587,7 @@ std::vector<uint8_t> flacBytes(uint32_t sampleRate, uint16_t channels,
                      (static_cast<uint64_t>(channels - 1) << 41) |
                      (static_cast<uint64_t>(bits - 1) << 36) |
                      (totalSamples & 0xFFFFFFFFFULL);
-    for (int i = 0; i < 8; ++i)
+    for (size_t i = 0; i < 8; ++i)
         info[10 + i] = static_cast<uint8_t>(packed >> ((7 - i) * 8));
     d.push_back(0x00);
     d.push_back(0); d.push_back(0); d.push_back(34);
