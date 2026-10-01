@@ -74,6 +74,8 @@ ctest --test-dir build --output-on-failure
 ## Conventions
 
 - Commits: short imperative subject lines.
-- Deliver changes via pull requests to `main`; keep PRs focused.
+- Trunk-based development: commit directly to `main`. Do not create
+  feature branches; keep commits small and always leave `main` green
+  (build + `ctest` pass before you push).
 - Don't check in build artifacts or databases (see `.gitignore`).
 - Packaging is intentionally deferred — don't add it.
