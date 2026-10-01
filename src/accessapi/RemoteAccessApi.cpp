@@ -501,6 +501,38 @@ Json RemoteAccessApi::itemRelated(const std::string& vol,
     return callChecked("item.related", args);
 }
 
+Json RemoteAccessApi::itemCollect(const std::string& vol,
+                                  const std::string& uid,
+                                  const std::vector<std::string>& targets) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    Json t = Json::makeArray();
+    for (const auto& u : targets) t.push(u);
+    args.set("targets", t);
+    return callChecked("item.collect", args);
+}
+
+Json RemoteAccessApi::itemUncollect(const std::string& vol,
+                                    const std::string& uid,
+                                    const std::vector<std::string>& targets) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    Json t = Json::makeArray();
+    for (const auto& u : targets) t.push(u);
+    args.set("targets", t);
+    return callChecked("item.uncollect", args);
+}
+
+Json RemoteAccessApi::itemCollection(const std::string& vol,
+                                     const std::string& uid) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    return callChecked("item.collection", args);
+}
+
 Json RemoteAccessApi::itemMkdir(const std::string& vol, const std::string& name,
                                 const std::string& parentUid) {
     Json args = Json::makeObject();

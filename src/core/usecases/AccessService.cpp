@@ -1024,6 +1024,96 @@ Json AccessService::itemRelated(const AuthContext& ctx, const std::string& vol,
     }
     return out;
 }
+
+namespace {
+std::vector<std::string> listUids(const Json& meta) {
+    std::vector<std::string> out;
+    Json list = meta.get("list");
+    if (list.isArray())
+        for (const auto& e : list.array())
+            if (e.isString()) out.push_back(e.asString());
+    return out;
+}
+}  // namespace
+
+Json AccessService::itemCollect(const AuthContext& ctx,
+                                const std::string& vol,
+                                const std::string& uid,
+                                const std::vector<std::string>& targets) {
+    requireVolume(vol);
+    if (targets.empty()) throw Error(Errc::Invalid, "no items to collect");
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, vol, item);
+    std::vector<std::string> list = listUids(item.meta());
+    for (const auto& t : targets) {
+        if (!validUid(t)) throw Error(Errc::Invalid, "invalid uid: " + t);
+        if (t == uid)
+            throw Error(Errc::Invalid, "cannot collect an item into itself");
+        // the target must exist and be readable
+        Item target = loadItem(vol, t);
+        checkRead(ctx, vol, target);
+        if (std::find(list.begin(), list.end(), t) != list.end())
+            continue;  // already a member: keep its position
+        list.push_back(t);
+    }
+    Json meta = item.meta();
+    meta.set("list", relatedArray(list));
+    meta.set("utime", static_cast<double>(nowSec()));
+    meta.set("version", static_cast<double>(item.version() + 1));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    fireTrigger("meta", vol, updated, {"list"});
+    indexItemText(vol, updated);
+    return meta;
+}
+
+Json AccessService::itemUncollect(const AuthContext& ctx,
+                                  const std::string& vol,
+                                  const std::string& uid,
+                                  const std::vector<std::string>& targets) {
+    requireVolume(vol);
+    if (targets.empty()) throw Error(Errc::Invalid, "no items to uncollect");
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, vol, item);
+    std::vector<std::string> list = listUids(item.meta());
+    for (const auto& t : targets) {
+        if (!validUid(t)) throw Error(Errc::Invalid, "invalid uid: " + t);
+        if (std::find(list.begin(), list.end(), t) == list.end())
+            throw Error(Errc::NoEntry,
+                        "not a member of the collection: " + t);
+        list.erase(std::remove(list.begin(), list.end(), t), list.end());
+    }
+    Json meta = item.meta();
+    if (list.empty()) meta.remove("list");
+    else meta.set("list", relatedArray(list));
+    meta.set("utime", static_cast<double>(nowSec()));
+    meta.set("version", static_cast<double>(item.version() + 1));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    fireTrigger("meta", vol, updated, {"list"});
+    indexItemText(vol, updated);
+    return meta;
+}
+
+Json AccessService::itemCollection(const AuthContext& ctx,
+                                   const std::string& vol,
+                                   const std::string& uid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, vol, item);
+    Json out = Json::makeArray();
+    for (const auto& t : listUids(item.meta())) {
+        auto opt = items_->getItem(vol, t);
+        if (!opt || opt->deleted()) continue;  // purged or trashed
+        checkRead(ctx, vol, *opt);
+        Json meta = opt->meta();
+        meta.set("uid", opt->uid());
+        out.push(meta);
+    }
+    return out;
+}
 Json AccessService::itemList(const AuthContext& ctx, const std::string& vol,
                              const std::string& parentUid) {
     requireVolume(vol);

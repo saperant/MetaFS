@@ -38,6 +38,7 @@ metafs_add_test(test_related test_related.cpp)
 metafs_add_test(test_citation_export test_citation_export.cpp)
 metafs_add_test(test_bug_replacement test_bug_replacement_to_trash.cpp)
 metafs_add_test(test_e2e test_e2e.cpp)
+metafs_add_test(test_collections test_collections.cpp)
 
 # test_e2e exercises the FUSE adapter in-process (path resolution only,
 # no mounting), so it needs the optional fuse target when it is built

@@ -148,10 +148,11 @@ not just their names, so that "which paper mentioned vapor barriers?"
 has an answer.
 - **Acceptance**: `mfs find fts:vapor` matches text inside a stored PDF
   or EPUB.
-- **Alignment**: **Gap** — the full-text index exists, but extractors cover
-  only plain text/markdown/HTML plus image/MP3 metadata. The PDF text
-  extractor (shelling out to `pdftotext`) is explicitly deferred in
-  `docs/plans/milestones.md` (Milestone 7); EPUB has no extractor at all.
+- **Alignment**: Supported — built-in text providers: `pdftotext` for
+  PDFs and `unzip` + in-process tag stripping for EPUBs, registered
+  automatically when the commands are installed
+  (`METAFS_PDFTOTEXT` / `METAFS_UNZIP` override; the admin
+  `METAFS_TEXT_CMD` provider still wins for its mimes).
 
 ### US-24: Party playlist as stored files
 As a project juggler, I want the party playlist songs stored in the volume
@@ -159,10 +160,10 @@ with their ID3 metadata so that I can find "the 90s songs" without opening
 an audio player.
 - **Acceptance**: `mfs put song.mp3` extracts title/artist/album/genre/year;
   `mfs find genre:Pop` returns the song.
-- **Alignment**: Partial — the audio extractor covers `audio/mpeg` (ID3
-  TIT2/TPE1/TALB/TCON/TYER/TRCK) only. No `audio.duration` is extracted
-  (so the spec's `mfind 'audio.duration:5..8min'` has no data to match),
-  and FLAC/OGG/M4A are not covered.
+- **Alignment**: Partial — the audio extractor covers `audio/mpeg` with
+  ID3 text frames and `audio.duration` (exact for Xing/Info VBR files,
+  CBR estimate otherwise); `mfind 'audio.duration:5..8min'` works.
+  FLAC/OGG/M4A are still not covered.
 
 ### US-25: Recover an accidental overwrite
 As a project juggler, I want to get yesterday's version of my thesis draft
@@ -262,17 +263,18 @@ As a DJ, I want the party playlist to have a playing order, not just a
 tagged set.
 - **Acceptance**: The playlist has a defined sequence retrievable in that
   order.
-- **Alignment**: **Gap** — tags and saved searches are unordered sets.
-  There is no ordered-collection concept (no list-of-uids item type).
-  Workaround today: a plain-text M3U file stored in the volume, which
-  works but has no metadata semantics.
+- **Alignment**: Supported — ordered collections: any item with a `list`
+  key is a collection; `mfs collect <uid> <uid>...` appends in order,
+  `mfs collection <uid>` lists the members in order. The `list` key is
+  queryable (membership via array containment).
 
 ### US-37: Playlist duration sanity check
 As a DJ, I want the total playing time of the playlist so that I know the
 party set is long enough.
 - **Acceptance**: A query/aggregation over `audio.duration` sums the set.
-- **Alignment**: **Gap** — the `agg` pipeline can sum, but `audio.duration`
-  is never extracted (see US-24), so there is no data to aggregate.
+- **Alignment**: Supported — `audio.duration` is extracted (US-24) and
+  `mfs collection <uid>` prints the total playing time of the members
+  that carry it.
 
 ## P5 — The Family Archivist
 
@@ -380,9 +382,9 @@ backups.
 | Recursive import, mtime preserved | Supported | `put -r` |
 | Delta sync incl. remote deletion | Supported | `sync -r [--delete]`; conflict reporting deferred |
 | Full-text search (text/HTML/markdown) | Supported | `find fts:` + inverted index |
-| Full-text search (PDF/EPUB) | **Gap** | Extractor deferred (Milestone 7); EPUB not planned yet |
-| MP3 ID3 metadata | Partial | `audio/mpeg` only; no `audio.duration`; no FLAC/OGG/M4A |
-| Ordered collections (playlists) | **Gap** | No ordered list-of-uids item type |
+| Full-text search (PDF/EPUB) | Supported | built-in pdftotext/unzip text providers, zero-config |
+| MP3 ID3 metadata + duration | Partial | `audio/mpeg` only (ID3 frames + `audio.duration`); no FLAC/OGG/M4A |
+| Ordered collections (playlists) | Supported | `list` key + `collect`/`uncollect`/`collection` (CLI, RPC, Access API) |
 | Citations: DOI/arXiv/ISBN resolve, BibTeX/CSL export | Supported | `cite`, `export` |
 | Related items (symmetric) | Supported | `relate`/`related` |
 | Saved searches | Supported | `search save/run` (CLI only) |
@@ -403,15 +405,15 @@ backups.
    A pre-existing daemonized-mount staleness bug was fixed with it
    (SQLite connection across libfuse's `fork()`): the Access API is now
    created lazily in the forked child.
-2. **PDF/EPUB text extraction (US-23, US-41).** The already-scoped
-   `pdftotext` shell-out adapter closes US-23; add an EPUB (zip+XHTML)
-   extractor alongside it. This makes `find fts:` cover the reference
-   library.
-3. **`audio.duration` extraction (US-24, US-37).** Parse MP3 frame
-   headers (or shell out to `ffprobe`) so spec smart values like
-   `audio.duration:5..8min` and playlist-length aggregation have data.
-4. **Ordered collections (US-36).** Smallest of the four; a `list`/ordered
-   `related` variant or an M3U-aware convention would cover playlists.
+2. ~~**PDF/EPUB text extraction (US-23, US-41).**~~ **Done** — built-in
+   pdftotext/unzip text providers (US-41's OCR remains available via the
+   admin `METAFS_TEXT_CMD` provider).
+3. ~~**`audio.duration` extraction (US-24, US-37).**~~ **Done** — MP3
+   frame-header parsing with Xing/Info VBR support.
+4. ~~**Ordered collections (US-36).**~~ **Done** — the `list` metadata
+   key with `collect`/`uncollect`/`collection` on the CLI, RPC and
+   Access API; `mfs collection` sums `audio.duration` when present
+   (US-37).
 
 ## E2E testing plan toward alpha
 
@@ -423,7 +425,7 @@ the single-user local model (no network auth):
 | Suite (proposed) | Stories | Prereq |
 |---|---|---|
 | `test_project_workflow.py` | US-19, 20, 21, 22, 25 | none; mount a daemonized `metafs-fuse` and exercise `.tags` + `.tagviews.json` (regression for the fork/WAL fix) |
-| `test_reference_library.py` | US-23 | PDF/EPUB extraction |
+| `test_reference_library.py` | US-23 | none (built-in extraction); needs pdftotext/unzip installed |
 | `test_playlist_workflow.py` | US-24, 35, 36, 37 | duration extraction |
 | `test_research_workflow.py` | US-26..30 | none (cite resolution needs network; gate on availability) |
 | `test_photo_geo_workflow.py` | US-31..34, 42..44 | Geonames data configured |

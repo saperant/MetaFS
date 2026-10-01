@@ -320,6 +320,23 @@ Json LocalAccessApi::itemRelated(const std::string& vol,
     return access_->itemRelated(ambientContext(), vol, uid);
 }
 
+Json LocalAccessApi::itemCollect(const std::string& vol,
+                                 const std::string& uid,
+                                 const std::vector<std::string>& targets) {
+    return access_->itemCollect(ambientContext(), vol, uid, targets);
+}
+
+Json LocalAccessApi::itemUncollect(const std::string& vol,
+                                   const std::string& uid,
+                                   const std::vector<std::string>& targets) {
+    return access_->itemUncollect(ambientContext(), vol, uid, targets);
+}
+
+Json LocalAccessApi::itemCollection(const std::string& vol,
+                                    const std::string& uid) {
+    return access_->itemCollection(ambientContext(), vol, uid);
+}
+
 Json LocalAccessApi::itemMkdir(const std::string& vol, const std::string& name,
                                const std::string& parentUid) {
     return access_->itemPutFolder(ambientContext(), vol, parentUid, name);

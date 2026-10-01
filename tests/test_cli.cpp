@@ -636,4 +636,49 @@ TEST(cli_export_citations) {
     CHECK(f.run({"export"}) != 0);
 }
 
+// collect/uncollect/collection (US-36): ordered playlists via the CLI
+TEST(cli_collection_commands) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/a.mp3", "alpha");
+    writeFile(src + "/b.mp3", "bravo");
+    CHECK_EQ(f.run({"put", src + "/a.mp3"}), 0);
+    CHECK_EQ(f.run({"put", src + "/b.mp3"}), 0);
+    CHECK_EQ(f.run({"mkdir", "playlist"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string aUid, bUid, plUid;
+    for (const auto& it : listed.array()) {
+        if (it.get("name").asString() == "a.mp3") aUid = it.get("uid").asString();
+        if (it.get("name").asString() == "b.mp3") bUid = it.get("uid").asString();
+        if (it.get("name").asString() == "playlist") plUid = it.get("uid").asString();
+    }
+    CHECK(!aUid.empty());
+    CHECK(!bUid.empty());
+    CHECK(!plUid.empty());
+
+    CHECK_EQ(f.run({"collect", plUid, aUid, bUid}), 0);
+    Json list = f.api->itemMeta("v", plUid).get("list");
+    CHECK_EQ(list.size(), size_t(2));
+    CHECK_EQ(list.array()[0].asString(), aUid);
+    CHECK_EQ(list.array()[1].asString(), bUid);
+
+    // the listing preserves the order
+    std::string out = f.runCapture({"collection", plUid});
+    CHECK(out.find("a.mp3") != std::string::npos);
+    CHECK(out.find("b.mp3") != std::string::npos);
+    CHECK(out.find("total 2 item(s)") != std::string::npos);
+
+    // removal and the empty-collection edge
+    CHECK_EQ(f.run({"uncollect", plUid, aUid}), 0);
+    list = f.api->itemMeta("v", plUid).get("list");
+    CHECK_EQ(list.size(), size_t(1));
+    CHECK_EQ(list.array()[0].asString(), bUid);
+    CHECK_EQ(f.run({"uncollect", plUid, bUid}), 0);
+    CHECK(f.api->itemMeta("v", plUid).get("list").isNull());
+
+    // argument checks
+    CHECK(f.run({"collect", plUid}) != 0);
+    CHECK(f.run({"collection"}) != 0);
+}
+
 int main() { return metatest::runAll("cli recursion"); }

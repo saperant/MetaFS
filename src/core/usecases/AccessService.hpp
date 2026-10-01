@@ -127,6 +127,23 @@ public:
     // Items that no longer exist (purged) are skipped.
     Json itemRelated(const AuthContext& ctx, const std::string& vol,
                      const std::string& uid);
+    // ---- ordered collections (US-36; playlists) ----
+    // An item with a "list" key (ordered array of uids) is a collection.
+    // itemCollect appends the targets in call order; a target already
+    // in the collection keeps its position (no-op). The targets must
+    // exist. Returns the collection item's metadata.
+    Json itemCollect(const AuthContext& ctx, const std::string& vol,
+                     const std::string& uid,
+                     const std::vector<std::string>& targets);
+    // Remove members from a collection (Errc::NoEntry when a target is
+    // not a member). Returns the collection item's metadata.
+    Json itemUncollect(const AuthContext& ctx, const std::string& vol,
+                       const std::string& uid,
+                       const std::vector<std::string>& targets);
+    // The member items in collection order. Members that are trashed
+    // or purged are skipped (an undeleted member reappears in place).
+    Json itemCollection(const AuthContext& ctx, const std::string& vol,
+                        const std::string& uid);
     Json itemFind(const AuthContext& ctx, const std::string& vol,
                  const Json& query, const std::string& sortKey, bool descending,
                  int64_t skip, int64_t limit);

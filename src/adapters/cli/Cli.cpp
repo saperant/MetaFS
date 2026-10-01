@@ -180,6 +180,12 @@ void Cli::usage() {
            "  relate <uid> <uid>...                 link items symmetrically\n"
            "  unrelate <uid> <uid>...               remove links\n"
            "  related <uid> [-l|-j]                 list related items\n"
+           "  collect <uid> <uid>...                append items to an\n"
+           "    ordered collection (the \"list\" key)\n"
+           "  uncollect <uid> <uid>...                remove items from a\n"
+           "    collection\n"
+           "  collection <uid> [-l|-j]               list members in order\n"
+           "    (with total audio.duration when present)\n"
            "  tag +tag|-tag|=t1,t2 <uid>            manage tags (mtag)\n"
            "  put <src-path> [name] [--parent <uid>] import a file into the "
            "volume\n"           "  put -r <dir> [--parent <uid>]       import a directory tree "
@@ -280,6 +286,15 @@ int Cli::run(int argc, char** argv) {
                                cargs.data());
         if (cmd == "related") return cmdRelated(static_cast<int>(cargs.size()),
                                                 cargs.data());
+        if (cmd == "collect")
+            return cmdCollect(static_cast<int>(cargs.size()),
+                              cargs.data());
+        if (cmd == "uncollect")
+            return cmdUncollect(static_cast<int>(cargs.size()),
+                                cargs.data());
+        if (cmd == "collection")
+            return cmdCollection(static_cast<int>(cargs.size()),
+                                 cargs.data());
         if (cmd == "mkdir") return cmdMkdir(static_cast<int>(cargs.size()),
                                             cargs.data());
         if (cmd == "fsck") return cmdFsck(static_cast<int>(cargs.size()),
@@ -1187,6 +1202,66 @@ int Cli::cmdRelated(int argc, char** argv) {
     Json items = api_->itemRelated(volume_, args[0]);
     printItems(items, longListing, json, "");
     if (!json) std::cout << "total " << items.size() << " related\n";
+    return 0;
+}
+
+int Cli::cmdCollect(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.size() < 2) {
+        std::cerr << "collect <uid> <uid>...\n";
+        return 1;
+    }
+    std::string uid = args[0];
+    std::vector<std::string> targets(args.begin() + 1, args.end());
+    api_->itemCollect(volume_, uid, targets);
+    std::cout << "collected " << targets.size() << " item(s) into " << uid
+              << "\n";
+    return 0;
+}
+
+int Cli::cmdUncollect(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.size() < 2) {
+        std::cerr << "uncollect <uid> <uid>...\n";
+        return 1;
+    }
+    std::string uid = args[0];
+    std::vector<std::string> targets(args.begin() + 1, args.end());
+    api_->itemUncollect(volume_, uid, targets);
+    std::cout << "removed " << targets.size() << " item(s) from " << uid
+              << "\n";
+    return 0;
+}
+
+int Cli::cmdCollection(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    if (args.empty()) {
+        std::cerr << "collection <uid> [-l|-j]\n";
+        return 1;
+    }
+    bool json = hasFlag(args, "-j");
+    bool longListing = hasFlag(args, "-l");
+    Json items = api_->itemCollection(volume_, args[0]);
+    printItems(items, longListing, json, "");
+    if (json) return 0;
+    std::cout << "total " << items.size() << " item(s)\n";
+    // playlist-length convenience (US-37): sum audio.duration of the
+    // members that carry it
+    double total = 0;
+    size_t timed = 0;
+    for (const auto& item : items.array()) {
+        Json d = item.getPath("audio.duration");
+        if (d.isNumber()) {
+            total += d.asNumber(0);
+            ++timed;
+        }
+    }
+    if (timed > 0) {
+        int64_t secs = static_cast<int64_t>(total + 0.5);
+        std::cout << "duration " << (secs / 60) << "m " << (secs % 60)
+                  << "s (" << timed << " of " << items.size()
+                  << " item(s) with audio.duration)\n";
+    }
     return 0;
 }
 

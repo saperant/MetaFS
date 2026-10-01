@@ -118,6 +118,18 @@ public:
                               const std::vector<std::string>& targets) = 0;
     virtual Json itemRelated(const std::string& vol,
                              const std::string& uid) = 0;
+    // ---- ordered collections (US-36; playlists) ----
+    // An item with a "list" key (ordered array of uids) is a
+    // collection. Collect appends targets in order (an existing
+    // member keeps its position); uncollect removes. Both return the
+    // collection item's metadata; itemCollection returns the member
+    // items in order (trashed/purged members skipped).
+    virtual Json itemCollect(const std::string& vol, const std::string& uid,
+                             const std::vector<std::string>& targets) = 0;
+    virtual Json itemUncollect(const std::string& vol, const std::string& uid,
+                               const std::vector<std::string>& targets) = 0;
+    virtual Json itemCollection(const std::string& vol,
+                               const std::string& uid) = 0;
     virtual Json itemMkdir(const std::string& vol, const std::string& name,
                            const std::string& parentUid) = 0;
 

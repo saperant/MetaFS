@@ -260,6 +260,15 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
                                     stringArray(args.get("targets")));
     if (method == "item.related")
         return access_->itemRelated(ctx, vol, args.get("uid").asString());
+    if (method == "item.collect")
+        return access_->itemCollect(ctx, vol, args.get("uid").asString(),
+                                     stringArray(args.get("targets")));
+    if (method == "item.uncollect")
+        return access_->itemUncollect(ctx, vol, args.get("uid").asString(),
+                                      stringArray(args.get("targets")));
+    if (method == "item.collection")
+        return access_->itemCollection(ctx, vol,
+                                        args.get("uid").asString());
     if (method == "item.mkdir")
         return access_->itemPutFolder(ctx, vol,
                                       args.get("parent").asString("0"),

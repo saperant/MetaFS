@@ -97,6 +97,12 @@ public:
                       const std::vector<std::string>& targets) override;
     Json itemRelated(const std::string& vol,
                      const std::string& uid) override;
+    Json itemCollect(const std::string& vol, const std::string& uid,
+                     const std::vector<std::string>& targets) override;
+    Json itemUncollect(const std::string& vol, const std::string& uid,
+                       const std::vector<std::string>& targets) override;
+    Json itemCollection(const std::string& vol,
+                        const std::string& uid) override;
     Json itemMkdir(const std::string& vol, const std::string& name,
                    const std::string& parentUid) override;
 

@@ -114,19 +114,23 @@ resolution already match or exceed Zotero — no work needed there.
   gains an optional expected-version parameter; a mismatch throws
   `Errc::Conflict`. CLI `mfs meta --expect-version N`, REST header
   `If-Unmodified-Version` (integer) mapped to the same check.
-* **PDF text extraction adapter** (deferred): a `TextProvider` adapter
-  shelling out to `pdftotext` so "everything" full-text search covers
-  PDFs like Zotero's `fulltext.js`. Optional build, no new linked
-  dependency in core.
+* **PDF/EPUB text extraction adapter** (done): built-in `TextProvider`s
+  shelling out to `pdftotext` (PDF) and `unzip` (EPUB, tags stripped
+  in-process), registered when the commands exist — no new linked
+  dependency. The admin `METAFS_TEXT_CMD` provider (e.g. an OCR
+  wrapper) takes precedence for its mimes.
 * **Citation metadata interchange** (done): export of `citation.*`
   metadata to CSL JSON and BibTeX. Pure translator in
   `src/core/citation/` (no ports, no vendors); `itemExportCitation` on
   the Access API, CLI `mfs export <uid>... [--format bibtex|csl]`, RPC
   `item.exportCitation`, REST `GET /{vol}/citation/{uid}?format=`.
   BibTeX output imports straight into Zotero.
-* **Collections convention** (documented, not built): multi-membership
-  grouping is served by hierarchical tags (`proj/thesis`) plus saved
-  searches; revisit a `collections` key only if real usage demands it.
+* **Collections convention** (done, ordered variant): an item with a
+  `list` key (ordered array of uids) is a collection — playlists.
+  `itemCollect`/`itemUncollect`/`itemCollection` on the Access API,
+  CLI `mfs collect/uncollect/collection`, RPC `item.collect`. The
+  unordered multi-membership grouping is still served by hierarchical
+  tags (`proj/thesis`) plus saved searches.
 * **Sync conflict reporting** (deferred): `mfs sync --report-conflicts`
   mode that reports version conflicts instead of silently picking a
   side.
@@ -146,7 +150,8 @@ resolution already match or exceed Zotero — no work needed there.
   Storage, Access, Auth) are designed so these can be added without core
   changes.
 
-Previously listed here but since implemented: the trigger system
+Previously listed here but since implemented: MP3 `audio.duration`
+extraction (Xing/Info VBR aware), the trigger system
 (`src/adapters/triggers`), semantic analysis (`analyze`/`search`),
 citation resolution (`cite`), marc archives (`marc`), thumbnails
 (`thumb`), and the Geonames lookup (`src/adapters/geo`).
