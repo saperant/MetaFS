@@ -431,6 +431,18 @@ Json RemoteAccessApi::itemCite(const std::string& vol, const std::string& uid,
     return callChecked("item.cite", args);
 }
 
+Json RemoteAccessApi::itemExportCitation(const std::string& vol,
+                                         const std::vector<std::string>& uids,
+                                         const std::string& format) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    Json u = Json::makeArray();
+    for (const auto& uid : uids) u.push(uid);
+    args.set("uids", u);
+    args.set("format", format);
+    return callChecked("item.exportCitation", args);
+}
+
 Json RemoteAccessApi::itemRename(const std::string& vol, const std::string& uid,
                                  const std::string& newName) {
     Json args = Json::makeObject();

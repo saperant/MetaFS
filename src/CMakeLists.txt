@@ -3,6 +3,7 @@ add_library(metafs_core
   core/entities/Json.cpp
   core/entities/Query.cpp
   core/ports/storage/Storage.cpp
+  core/citation/CitationFormat.cpp
   core/usecases/AccessService.cpp
   core/usecases/AuthService.cpp
   core/usecases/ExtractionService.cpp

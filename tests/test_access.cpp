@@ -1029,6 +1029,66 @@ TEST(web_related_and_concurrency_routes) {
     CHECK_EQ(st, 400);
 }
 
+// citation export over REST (milestone 7): GET /{vol}/citation/{uid}
+TEST(web_citation_export_route) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+    WebServer server(api, "127.0.0.1", 0);
+    api->authRegister("alice", "password123", true);
+    api->volumeCreate("alpha");
+
+    std::string out, ct;
+    int st = server.handle("PUT", "/alpha/files/paper.txt?parent=0", "",
+                           "content", out, ct);
+    CHECK_EQ(st, 200);
+    std::string uid = Json::parse(out).get("uid").asString();
+
+    // no citation metadata yet: still exports (name falls back to title)
+    st = server.handle("GET", "/alpha/citation/" + uid, "", "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK_EQ(ct, std::string("text/plain; charset=utf-8"));
+    CHECK(out.rfind("@article{", 0) == 0);
+
+    // with citation metadata
+    Json patch = Json::makeObject();
+    Json citation = Json::makeObject();
+    citation.set("title", "Deep Thoughts");
+    citation.set("year", 2024);
+    Json authors = Json::makeArray();
+    authors.push("Ann Author");
+    citation.set("authors", authors);
+    citation.set("type", "article");
+    patch.set("citation", citation);
+    st = server.handle("POST", "/alpha/meta/" + uid, "", patch.dump(), out,
+                       ct);
+    CHECK_EQ(st, 200);
+
+    st = server.handle("GET", "/alpha/citation/" + uid, "", "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK_EQ(ct, std::string("text/plain; charset=utf-8"));
+    CHECK(out.find("@article{author2024,") != std::string::npos);
+    CHECK(out.find("title = {Deep Thoughts}") != std::string::npos);
+
+    st = server.handle("GET", "/alpha/citation/" + uid + "?format=csl", "",
+                       "", out, ct);
+    CHECK_EQ(st, 200);
+    CHECK_EQ(ct, std::string("application/json"));
+    Json records = Json::parse(out);
+    CHECK(records.isArray());
+    CHECK_EQ(records.size(), size_t(1));
+    CHECK_EQ(records.array()[0].get("title").asString(),
+             std::string("Deep Thoughts"));
+
+    // unknown format: 400
+    st = server.handle("GET", "/alpha/citation/" + uid + "?format=ris", "",
+                       "", out, ct);
+    CHECK_EQ(st, 400);
+}
+
 TEST(web_ui_served_without_auth) {
     std::string root = mkTempDir();
     LocalAccessApi::Options opts;
@@ -1196,6 +1256,12 @@ TEST(rpc_dispatch_full_surface) {
     CHECK_EQ(fetched.asString(), std::string("aGVsbG8="));
     ok("item.meta", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
     ok("item.metaSet", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\",\"patch\":{\"year\":2024},\"remove\":[]}");
+    // citation export (milestone 7) over the wire
+    Json cite = ok("item.exportCitation", "{\"vol\":\"rpcvol\",\"uids\":[\"" +
+                       uid + "\"],\"format\":\"csl\"}");
+    CHECK_EQ(cite.get("format").asString(), std::string("csl"));
+    CHECK_EQ(cite.get("count").asInt(0), int64_t(1));
+    CHECK(Json::parse(cite.get("output").asString()).size() == size_t(1));
     ok("item.list", R"({"vol":"rpcvol","parent":"0"})");
     ok("item.find", R"({"vol":"rpcvol","query":{"year":2024}})");
     ok("item.fts", R"({"vol":"rpcvol","term":"hello"})");

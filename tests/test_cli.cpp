@@ -600,4 +600,40 @@ TEST(cli_meta_expect_version) {
     CHECK(f.run({"meta", "--expect-version=0", "--k=v", uid}) != 0);
 }
 
+// export: citation interchange (milestone 7) via the CLI
+TEST(cli_export_citations) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/paper.txt", "alpha");
+    writeFile(src + "/other.txt", "bravo");
+    CHECK_EQ(f.run({"put", src + "/paper.txt"}), 0);
+    CHECK_EQ(f.run({"put", src + "/other.txt"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string uid;
+    for (const auto& it : listed.array())
+        if (it.get("name").asString() == "paper.txt")
+            uid = it.get("uid").asString();
+    CHECK(!uid.empty());
+
+    CHECK_EQ(f.run({"meta", "--citation.title=Deep Thoughts",
+                    "--citation.year=2024", "--citation.type=article",
+                    "--citation.authors[]=Ann Author", uid}),
+             0);
+
+    // bibtex is the default format
+    std::string bib = f.runCapture({"export", uid});
+    CHECK(bib.find("@article{author2024,") != std::string::npos);
+    CHECK(bib.find("title = {Deep Thoughts}") != std::string::npos);
+    CHECK(bib.find("author = {Author, Ann}") != std::string::npos);
+    CHECK(bib.find("year = {2024}") != std::string::npos);
+
+    std::string csl = f.runCapture({"export", uid, "--format=csl"});
+    CHECK(csl.find("\"article-journal\"") != std::string::npos);
+    CHECK(csl.find("\"Deep Thoughts\"") != std::string::npos);
+
+    // unknown format and missing uid argument fail
+    CHECK(f.run({"export", uid, "--format=ris"}) != 0);
+    CHECK(f.run({"export"}) != 0);
+}
+
 int main() { return metatest::runAll("cli recursion"); }

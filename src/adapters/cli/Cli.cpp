@@ -164,6 +164,8 @@ void Cli::usage() {
            "  search save|rm|list|run <name> [query]  saved searches\n"
            "  analyze <uid>                          run semantics analysis\n"
            "  cite <uid> <doi|arxiv|isbn>           resolve citation metadata\n"
+           "  export <uid>... [--format bibtex|csl]  export citations (BibTeX\n"
+           "    imports straight into Zotero; csl is CSL JSON)\n"
            "  ls [-l|-a|-j|-o fmt] [parent-uid|name...]  list items (mls);\n"
            "    names list particular items: mls -l AA.txt\n"
            "  find <term|key:term>... [-l|-j] [--all] search, terms ANDed (mfind);\n"
@@ -300,6 +302,8 @@ int Cli::run(int argc, char** argv) {
                                                cargs.data());
         if (cmd == "cite") return cmdCite(static_cast<int>(cargs.size()),
                                          cargs.data());
+        if (cmd == "export") return cmdExport(static_cast<int>(cargs.size()),
+                                              cargs.data());
         if (cmd == "search") return cmdSearch(static_cast<int>(cargs.size()),
                                              cargs.data());
         if (cmd == "login") return cmdLogin(static_cast<int>(cargs.size()),
@@ -1452,6 +1456,23 @@ int Cli::cmdCite(int argc, char** argv) {
     }
     Json out = api_->itemCite(volume_, args[0], args[1]);
     std::cout << out.dumpPretty();
+    return 0;
+}
+
+int Cli::cmdExport(int argc, char** argv) {
+    auto args = argsToVector(argc, argv, 0);
+    // citation interchange (milestone 7): bibtex (default) or csl
+    std::string format = optValue(args, "--format", "bibtex");
+    if (format != "bibtex" && format != "csl") {
+        std::cerr << "export: --format must be bibtex or csl\n";
+        return 1;
+    }
+    if (args.empty()) {
+        std::cerr << "export <uid>... [--format bibtex|csl]\n";
+        return 1;
+    }
+    Json out = api_->itemExportCitation(volume_, args, format);
+    std::cout << out.get("output").asString("");
     return 0;
 }
 

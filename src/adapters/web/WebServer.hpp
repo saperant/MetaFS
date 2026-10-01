@@ -99,6 +99,12 @@ private:
     // Streams the item's thumbnail PNG (generated lazily) into out.
     int routeThumb(const std::string& vol, const std::string& uid,
                    std::string& out, std::string& contentType);
+    // Citation export (milestone 7): GET /{vol}/citation/{uid}?format=
+    // bibtex|csl — body is the BibTeX entry (text/plain) or the CSL JSON
+    // record (application/json).
+    int routeCitation(const std::string& vol, const std::string& uid,
+                      const std::string& format, std::string& out,
+                      std::string& contentType);
     // Image gallery: find image items with a thumbnail, sorted by mtime.
     int routeGallery(const std::string& vol, const std::string& query,
                      std::string& out);

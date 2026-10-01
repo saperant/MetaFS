@@ -118,8 +118,12 @@ resolution already match or exceed Zotero — no work needed there.
   shelling out to `pdftotext` so "everything" full-text search covers
   PDFs like Zotero's `fulltext.js`. Optional build, no new linked
   dependency in core.
-* **Citation metadata interchange** (deferred): export of `citation.*`
-  metadata to CSL JSON / BibTeX (use case + adapter, no core change).
+* **Citation metadata interchange** (done): export of `citation.*`
+  metadata to CSL JSON and BibTeX. Pure translator in
+  `src/core/citation/` (no ports, no vendors); `itemExportCitation` on
+  the Access API, CLI `mfs export <uid>... [--format bibtex|csl]`, RPC
+  `item.exportCitation`, REST `GET /{vol}/citation/{uid}?format=`.
+  BibTeX output imports straight into Zotero.
 * **Collections convention** (documented, not built): multi-membership
   grouping is served by hierarchical tags (`proj/thesis`) plus saved
   searches; revisit a `collections` key only if real usage demands it.

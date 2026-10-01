@@ -267,6 +267,12 @@ Json PgAccessApi::itemRelated(const std::string& vol,
     return access_->itemRelated(ambientContext(), vol, uid);
 }
 
+Json PgAccessApi::itemExportCitation(const std::string& vol,
+                                     const std::vector<std::string>& uids,
+                                     const std::string& format) {
+    return access_->itemExportCitation(ambientContext(), vol, uids, format);
+}
+
 Json PgAccessApi::itemMkdir(const std::string& vol, const std::string& name,
                            const std::string& parentUid) {
     return access_->itemMkdir(ambientContext(), vol, parentUid, name);

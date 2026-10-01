@@ -277,6 +277,12 @@ Json LocalAccessApi::itemCite(const std::string& vol, const std::string& uid,
     return access_->itemCite(ambientContext(), vol, uid, identifier);
 }
 
+Json LocalAccessApi::itemExportCitation(const std::string& vol,
+                                        const std::vector<std::string>& uids,
+                                        const std::string& format) {
+    return access_->itemExportCitation(ambientContext(), vol, uids, format);
+}
+
 Json LocalAccessApi::itemAggregate(const std::string& vol, const Json& pipeline) {
     return access_->itemAggregate(ambientContext(), vol, pipeline);
 }

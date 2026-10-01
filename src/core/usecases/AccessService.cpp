@@ -1,4 +1,5 @@
 #include "core/usecases/AccessService.hpp"
+#include "core/citation/CitationFormat.hpp"
 #include <algorithm>
 #include <atomic>
 #include <random>
@@ -1876,6 +1877,40 @@ Json AccessService::itemCite(const AuthContext& ctx,
         cite.set(kv.first, kv.second);
     patch.set("citation", cite);
     return itemMetaSet(ctx, vol, uid, patch, {});
+}
+
+Json AccessService::itemExportCitation(const AuthContext& ctx,
+                                       const std::string& vol,
+                                       const std::vector<std::string>& uids,
+                                       const std::string& format) {
+    requireVolume(vol);
+    if (uids.empty()) throw Error(Errc::Invalid, "no items given");
+    if (format != "csl" && format != "bibtex")
+        throw Error(Errc::Invalid,
+                    "unknown citation format: " + format +
+                        " (expected csl or bibtex)");
+    // validate the whole batch before emitting (atomic on failure)
+    std::vector<Item> items;
+    for (const auto& uid : uids) {
+        Item item = loadItem(vol, uid);
+        checkRead(ctx, vol, item);
+        items.push_back(item);
+    }
+    std::string output;
+    if (format == "csl") {
+        Json arr = Json::makeArray();
+        for (const auto& item : items)
+            arr.push(citation::cslRecord(item.uid(), item.meta()));
+        output = arr.dumpPretty();
+    } else {
+        for (const auto& item : items)
+            output += citation::bibtex(item.uid(), item.meta());
+    }
+    Json out = Json::makeObject();
+    out.set("format", format);
+    out.set("count", static_cast<double>(items.size()));
+    out.set("output", output);
+    return out;
 }
 
 void AccessService::indexItemText(const std::string& vol, const Item& item) {

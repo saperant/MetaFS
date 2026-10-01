@@ -240,6 +240,10 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
     if (method == "item.cite")
         return access_->itemCite(ctx, vol, args.get("uid").asString(),
                                  args.get("identifier").asString());
+    if (method == "item.exportCitation")
+        return access_->itemExportCitation(ctx, vol,
+                                           stringArray(args.get("uids")),
+                                           args.get("format").asString());
     if (method == "item.rename")
         return access_->itemRename(ctx, vol, args.get("uid").asString(),
                                    args.get("newName").asString());

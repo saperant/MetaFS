@@ -90,6 +90,9 @@ public:
                      const std::string& uid) override;
     Json itemCite(const std::string& vol, const std::string& uid,
                   const std::string& identifier) override;
+    Json itemExportCitation(const std::string& vol,
+                            const std::vector<std::string>& uids,
+                            const std::string& format) override;
     Json itemRename(const std::string& vol, const std::string& uid,
                     const std::string& newName) override;
     Json itemMove(const std::string& vol, const std::string& uid,

@@ -883,6 +883,36 @@ int WebServer::routeThumb(const std::string& vol, const std::string& uid,
     return 200;
 }
 
+int WebServer::routeCitation(const std::string& vol, const std::string& uid,
+                             const std::string& format, std::string& out,
+                             std::string& contentType) {
+    std::string fmt = "bibtex";
+    std::string q = urlDecode(format);
+    if (q.rfind("format=", 0) == 0) {
+        std::string f = q.substr(7);
+        size_t amp = f.find('&');
+        if (amp != std::string::npos) f = f.substr(0, amp);
+        if (!f.empty()) fmt = f;
+    }
+    if (fmt != "bibtex" && fmt != "csl") {
+        Json body = Json::makeObject();
+        body.set("status", 400);
+        body.set("error", "format must be bibtex or csl");
+        out = body.dump();
+        contentType = "application/json";
+        return 400;
+    }
+    Json report = api_->itemExportCitation(vol, {uid}, fmt);
+    out = report.get("output").asString("");
+    // csl returns a one-element JSON array; bibtex the entry text
+    if (fmt == "csl") {
+        contentType = "application/json";
+    } else {
+        contentType = "text/plain; charset=utf-8";
+    }
+    return 200;
+}
+
 int WebServer::routeGallery(const std::string& vol, const std::string& query,
                             std::string& out) {
     // find image items with a thumbnail; optional ?limit=n
@@ -1072,6 +1102,11 @@ int WebServer::handle(const std::string& method, const std::string& path,
         if (segs.size() >= 3 && segs[1] == "thumb") {
             if (method == "GET" || method == "HEAD")
                 return routeThumb(segs[0], segs[2], out, contentType);
+        }
+        if (segs.size() >= 3 && segs[1] == "citation") {
+            if (method == "GET")
+                return routeCitation(segs[0], segs[2], cleanQuery, out,
+                                     contentType);
         }
         if (segs.size() == 2 && segs[1] == "gallery") {
             if (method == "GET") return routeGallery(segs[0], cleanQuery, out);

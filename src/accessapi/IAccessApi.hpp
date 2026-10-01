@@ -95,6 +95,12 @@ public:
     // the configured provider and merge citation.* metadata.
     virtual Json itemCite(const std::string& vol, const std::string& uid,
                           const std::string& identifier) = 0;
+    // Citation interchange export (milestone 7): "csl" or "bibtex" from
+    // the citation.* metadata of the given items. Returns
+    // {"format", "count", "output"}.
+    virtual Json itemExportCitation(
+        const std::string& vol, const std::vector<std::string>& uids,
+        const std::string& format) = 0;
     virtual Json itemRename(const std::string& vol, const std::string& uid,
                             const std::string& newName) = 0;
     virtual Json itemMove(const std::string& vol, const std::string& uid,

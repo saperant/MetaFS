@@ -191,6 +191,14 @@ public:
     // updated metadata.
     Json itemCite(const AuthContext& ctx, const std::string& vol,
                   const std::string& uid, const std::string& identifier);
+    // Citation interchange export (milestone 7): translate the
+    // citation.* metadata (with top-level fallbacks) of the given items
+    // to "csl" (CSL JSON) or "bibtex". Read access; returns
+    // {"format", "count", "output"} where output is the CSL JSON array
+    // or the concatenated BibTeX entries.
+    Json itemExportCitation(const AuthContext& ctx, const std::string& vol,
+                            const std::vector<std::string>& uids,
+                            const std::string& format);
     // Usage report for a user: { "user", "quota" (-1 = unlimited),
     // "usage", "available", "items" } summed over all volumes. Any user
     // may query their own usage; admins may query anyone.
