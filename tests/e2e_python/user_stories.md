@@ -81,3 +81,355 @@ As a user, I want to verify filesystem integrity so that I can detect corruption
 ### US-18: View volume information
 As a user, I want to see volume statistics so that I can monitor usage.
 - **Acceptance**: Volume info shows correct item count and sizes
+
+---
+
+# Persona Stories (US-19 and up)
+
+These stories are written from personas and are the input for the alpha
+feature set and the next round of e2e tests. Each story carries an
+**Alignment** verdict against the current implementation:
+
+- **Supported** — works today end to end
+- **Partial** — works with a limitation worth knowing
+- **Gap** — not implemented; candidate for the pre-alpha feature set
+
+## P1 — The Project Juggler
+
+Runs several projects in parallel: a house renovation, a school thesis,
+and a friend group's summer party. The party playlist lives in MetaFS, as
+does all project data. Projects are tagged; PDFs/EPUBs live in one
+reference-material location but tags should bring them "into" the project.
+
+### US-19: Tag items into projects
+As a project juggler, I want to tag every item with the project it belongs
+to (`proj/renovation`, `proj/thesis`, `proj/party`) so that one physical
+copy can serve several projects.
+- **Acceptance**: `mfs tag +proj/thesis <uid>` works; `mfs find tag:proj/thesis`
+  returns exactly the tagged items across all folders.
+- **Alignment**: Supported — tags are stored verbatim and searchable by
+  exact match. No hierarchy semantics: `find tag:proj` does not roll up
+  `proj/thesis` (equality only in `termsToQuery`).
+
+### US-20: Reference material shared across projects
+As a project juggler, I want my reference PDFs/EPUBs stored once in a
+reference-material location, with each document visible in the projects
+that reference it, without copying files around.
+- **Acceptance**: A document lives in one folder; per project I can get a
+  listing of "everything belonging to this project" including the shared
+  reference documents.
+- **Alignment**: **Supported (FUSE)** — tag views
+  (`docs/plans/tag-views.md`): every tagged item is visible under
+  `/.tags/<tag>/<name>` (hierarchical tags nest), and a `.tagviews.json`
+  volume-root item maps tags to arbitrary paths
+  (`{"proj/thesis": "Projects/Thesis"}`) so tagged items appear there as
+  well. Virtual entries are read-only; colliding names use the explicit
+  `<name>~<uid>` form. CLI `ls` and the web UI do not resolve view paths
+  yet — follow-up if the personas need it.
+
+### US-21: Import an existing directory tree once
+As a project juggler, I want to import my existing reference-material
+directory tree into the volume, preserving modification times.
+- **Acceptance**: `mfs put -r <dir> --parent <uid>` imports the tree;
+  mtimes match the source.
+- **Alignment**: Supported — `put -r` (mtime preserved).
+
+### US-22: Keep a working directory in sync
+As a project juggler, I want my ongoing working directory (thesis drafts,
+renovation spreadsheets) delta-synced into the volume so that only changed
+files are re-stored.
+- **Acceptance**: `mfs sync -r <dir>` after an edit re-uploads only the
+  changed file; a second run with no changes is a no-op.
+- **Alignment**: Supported — `sync -r` with optional `--delete`.
+
+### US-23: Full-text search over reference documents
+As a project juggler, I want to search the content of my PDFs and EPUBs,
+not just their names, so that "which paper mentioned vapor barriers?"
+has an answer.
+- **Acceptance**: `mfs find fts:vapor` matches text inside a stored PDF
+  or EPUB.
+- **Alignment**: **Gap** — the full-text index exists, but extractors cover
+  only plain text/markdown/HTML plus image/MP3 metadata. The PDF text
+  extractor (shelling out to `pdftotext`) is explicitly deferred in
+  `docs/plans/milestones.md` (Milestone 7); EPUB has no extractor at all.
+
+### US-24: Party playlist as stored files
+As a project juggler, I want the party playlist songs stored in the volume
+with their ID3 metadata so that I can find "the 90s songs" without opening
+an audio player.
+- **Acceptance**: `mfs put song.mp3` extracts title/artist/album/genre/year;
+  `mfs find genre:Pop` returns the song.
+- **Alignment**: Partial — the audio extractor covers `audio/mpeg` (ID3
+  TIT2/TPE1/TALB/TCON/TYER/TRCK) only. No `audio.duration` is extracted
+  (so the spec's `mfind 'audio.duration:5..8min'` has no data to match),
+  and FLAC/OGG/M4A are not covered.
+
+### US-25: Recover an accidental overwrite
+As a project juggler, I want to get yesterday's version of my thesis draft
+back after I overwrote it.
+- **Acceptance**: `mfs versions <uid>` lists the chain; the older version
+  is recoverable (it went to trash, not into the void).
+- **Alignment**: Supported — version chain + trash + undelete.
+
+## P2 — The PhD Researcher
+
+Manages dozens of papers, wants metadata-first organization with
+citation export into Zotero, and hates duplicate PDFs.
+
+### US-26: Capture citation metadata from a DOI
+As a researcher, I want to store a paper and resolve its bibliographic
+metadata from a DOI/arXiv ID/ISBN so that I don't type citations by hand.
+- **Acceptance**: `mfs cite <uid> 10.1000/x` fills `citation.*` metadata.
+- **Alignment**: Supported — `cite` (DOI/arXiv/ISBN resolution).
+
+### US-27: Export to Zotero
+As a researcher, I want to export a paper's citation as BibTeX so it
+imports straight into Zotero.
+- **Acceptance**: `mfs export <uid> --format bibtex` produces valid
+  BibTeX; also `--format csl` (CSL JSON).
+- **Alignment**: Supported — `export` (Milestone 7 item, done).
+
+### US-28: Mark related papers
+As a researcher, I want to link papers that cite each other so that
+finding one surfaces the other.
+- **Acceptance**: `mfs relate <uidA> <uidB>`; `mfs related <uidA>` lists B
+  and `mfs related <uidB>` lists A (symmetric).
+- **Alignment**: Supported — `relate`/`unrelate`/`related`.
+
+### US-29: Reusable literature searches
+As a researcher, I want to save "survey papers from 2021 tagged
+method/survey" so that I can re-run it as the library grows.
+- **Acceptance**: `mfs search save surveys 'tag:method/survey year:2021'`;
+  `mfs search run surveys` re-executes and returns current results.
+- **Alignment**: Supported — saved searches (`search save/rm/list/run`).
+
+### US-30: No duplicate PDFs
+As a researcher, I want to know when I import a paper I already have,
+even under a different filename.
+- **Acceptance**: `mfs dup` lists content-identical items regardless of
+  name or location.
+- **Alignment**: Supported — `dup` (SHA-256 content hash).
+
+## P3 — The Event Photographer
+
+Comes home from a shoot with hundreds of JPEGs and wants the camera's
+metadata to do the organizing.
+
+### US-31: Bulk import with EXIF
+As a photographer, I want image dimensions and EXIF data extracted on
+import so that my photos are queryable without manual tagging.
+- **Acceptance**: `mfs put photo.jpg` sets `image.width`, `image.height`;
+  `mfs find 'image.pixels:5M..10M'` returns matching photos.
+- **Alignment**: Supported — built-in image extractor for JPEG/PNG/GIF/
+  WebP, including EXIF.
+
+### US-32: Find photos by place
+As a photographer, I want all photos taken near a city so that I can pull
+the shoot location set quickly.
+- **Acceptance**: `mfs find location:Berlin` or
+  `mfind location:city=Denver,dist=130mi` returns geotagged photos within
+  range.
+- **Alignment**: Supported — Geonames lookup + `$near` queries. Depends on
+  the Geonames data being configured (adapter dependency).
+
+### US-33: Thumbnails for contact sheets
+As a photographer, I want thumbnails generated so that a web UI or file
+manager can show previews.
+- **Acceptance**: `mfs thumb <uid> out.png` produces a PNG;
+  `mfs thumb --regenerate --all` rebuilds the set.
+- **Alignment**: Supported — thumbnail adapter + `thumb` command.
+
+### US-34: Histograms over camera metadata
+As a photographer, I want a histogram of, say, focal lengths so that I can
+see what gear I actually use.
+- **Acceptance**: `mfs hist <key>` buckets the values of any captured
+  metadata key.
+- **Alignment**: Supported — `hist` over any extracted key.
+
+## P4 — The Party DJ (P1's playlist, taken seriously)
+
+Curates playlists and cares about durations, duplicates, and ordering.
+
+### US-35: Find songs by mood, drop duplicates
+As a DJ, I want all songs tagged `party` and any double-imported copy
+flagged so the playlist stays clean.
+- **Acceptance**: `mfs find tag:party` plus `mfs dup` identifies repeats;
+  the repeats can be removed.
+- **Alignment**: Supported — tags + `dup`.
+
+### US-36: An ordered playlist
+As a DJ, I want the party playlist to have a playing order, not just a
+tagged set.
+- **Acceptance**: The playlist has a defined sequence retrievable in that
+  order.
+- **Alignment**: **Gap** — tags and saved searches are unordered sets.
+  There is no ordered-collection concept (no list-of-uids item type).
+  Workaround today: a plain-text M3U file stored in the volume, which
+  works but has no metadata semantics.
+
+### US-37: Playlist duration sanity check
+As a DJ, I want the total playing time of the playlist so that I know the
+party set is long enough.
+- **Acceptance**: A query/aggregation over `audio.duration` sums the set.
+- **Alignment**: **Gap** — the `agg` pipeline can sum, but `audio.duration`
+  is never extracted (see US-24), so there is no data to aggregate.
+
+## P5 — The Family Archivist
+
+Digitizes scans, letters, and photos; wants durable, verifiable storage
+with people-tagged metadata.
+
+### US-38: People tagging on scans
+As a family archivist, I want to tag scanned documents with the people
+they concern (`person/grandma`, `person/uncle-tom`) so the family tree is
+searchable.
+- **Acceptance**: `mfs tag +person/grandma <uid>`; multi-value person
+  lists via `meta --person[]=grandma,uncle-tom`; both searchable.
+- **Alignment**: Supported — tags + array metadata.
+
+### US-39: Portable offline backup
+As a family archivist, I want to export a whole project (files plus
+metadata) into a single portable archive so that it survives even if
+MetaFS doesn't.
+- **Acceptance**: `mfs marc cz family.marc <uid>...` creates a compressed
+  archive with metadata; `marc x` restores items with metadata intact.
+- **Alignment**: Supported — `marc c|a|t|x` with compression.
+
+### US-40: Integrity check after restore
+As a family archivist, I want to verify the restored volume so that I
+trust the backup before deleting the originals.
+- **Acceptance**: `mfs fsck hash` re-hashes content and reports no errors.
+- **Alignment**: Supported — `fsck [data|metadata|hash|orphan]`.
+
+### US-41: Search inside scanned letters (OCR)
+As a family archivist, I want to full-text-search scanned documents so
+that "the letter mentioning the farm" is findable.
+- **Acceptance**: `mfs find fts:farm` matches text inside a scanned PDF.
+- **Alignment**: **Gap** — same root cause as US-23 (no PDF text
+  extraction; OCR would additionally need a `pdftotext`-style adapter with
+  OCR pre-processing). Realistically out of alpha scope; US-23 is the
+  cheaper subset.
+
+## P6 — The Frequent Traveler
+
+Keeps a journal and photos from trips; wants place and time to be
+first-class.
+
+### US-42: Geo-tag by city name
+As a traveler, I want to tag journal entries and photos with a city so
+that "everything from the Lisbon trip" is one query.
+- **Acceptance**: `mfs meta --location.city=Lisbon <uid>` resolves
+  coordinates; `mfs find location:Lisbon` returns the set.
+- **Alignment**: Supported — city-name geo resolution.
+
+### US-43: Region queries
+As a traveler, I want all items within 200 km of Vienna so that a road
+trip's artifacts group together.
+- **Acceptance**: `mfs find location:city=Vienna,dist=200km` returns items
+  within range.
+- **Alignment**: Supported — `$near` with `dist`.
+
+### US-44: Trip timeline
+As a traveler, I want a timeline of when items were created so that I can
+reconstruct the trip chronologically.
+- **Acceptance**: `mfs hist otime` (or an `agg` on `otime`) buckets items
+  by date; sort by `otime` orders the trip.
+- **Alignment**: Supported — `hist`/`agg` over time keys.
+
+## P7 — The Backup-Conscious Freelancer
+
+Two machines, client data, and a healthy fear of data loss.
+
+### US-45: Two-machine delta sync
+As a freelancer, I want my laptop and desktop both syncing into the
+volume so that whichever machine I used, the work is stored.
+- **Acceptance**: `mfs sync -r` from either machine converges; unchanged
+  files are skipped on both sides.
+- **Alignment**: Supported — `sync -r` (single volume, last-writer-wins;
+  no conflict reporting yet — the `--report-conflicts` mode is deferred in
+  Milestone 7).
+
+### US-46: Deduplicate across clients
+As a freelancer, I want the same client PDF imported from both machines
+detected as one item so that I don't store it twice.
+- **Acceptance**: `mfs dup` lists the cross-client copy.
+- **Alignment**: Supported — content-addressed storage + `dup`.
+
+### US-47: Verify after a crash
+As a freelancer, I want to check the volume after an unplanned shutdown
+so that I know whether anything was damaged.
+- **Acceptance**: `mfs fsck` reports clean (or names the orphans).
+- **Alignment**: Supported — `fsck` incl. `orphan` mode.
+
+### US-48: Know my footprint
+As a freelancer, I want to see how much I've stored so that I can plan
+backups.
+- **Acceptance**: `mfs fsinfo` shows item count and sizes; `mfs quota`
+  shows usage.
+- **Alignment**: Supported — `fsinfo` + `quota` (quota limits matter more
+  post-alpha when multiple users exist).
+
+---
+
+# Needs vs. Implementation — Alignment Analysis
+
+| Persona need | Status | Where / notes |
+|---|---|---|
+| Plain + hierarchical tags (`proj/thesis`) | Supported | `tag`/`find tag:` — exact match only, no prefix roll-up |
+| Tag-defined virtual project directories | Supported (FUSE) | `/.tags/<tag>/` tree + `.tagviews.json` view paths (see `docs/plans/tag-views.md`); CLI/web follow-up |
+| Recursive import, mtime preserved | Supported | `put -r` |
+| Delta sync incl. remote deletion | Supported | `sync -r [--delete]`; conflict reporting deferred |
+| Full-text search (text/HTML/markdown) | Supported | `find fts:` + inverted index |
+| Full-text search (PDF/EPUB) | **Gap** | Extractor deferred (Milestone 7); EPUB not planned yet |
+| MP3 ID3 metadata | Partial | `audio/mpeg` only; no `audio.duration`; no FLAC/OGG/M4A |
+| Ordered collections (playlists) | **Gap** | No ordered list-of-uids item type |
+| Citations: DOI/arXiv/ISBN resolve, BibTeX/CSL export | Supported | `cite`, `export` |
+| Related items (symmetric) | Supported | `relate`/`related` |
+| Saved searches | Supported | `search save/run` (CLI only) |
+| Duplicate detection (content hash) | Supported | `dup` |
+| Version chains, trash, undelete | Supported | `versions`, `trash`, `undelete` |
+| EXIF extraction, image queries, thumbnails | Supported | built-in extractors, `thumb` |
+| Geo: city lookup, radius queries | Supported | Geonames adapter; needs geo data configured |
+| Histograms / aggregations | Supported | `hist`, `agg` |
+| Portable archive backup (metadata incl.) | Supported | `marc` |
+| Integrity checking | Supported | `fsck data|metadata|hash|orphan` |
+| Web UI | Partial | Shell only at `/ui` (recent `ac3e28b`); not persona-usable yet |
+| Single-user local mode | Supported | `LocalAccessApi` with `authEnabled=false`; auth/grants are network-mode features |
+
+## Gaps that block the personas (pre-alpha candidates, in priority order)
+
+1. ~~**Tag views as directories (US-20).**~~ **Done** — FUSE tag views
+   (`.tags` tree + `.tagviews.json`), see `docs/plans/tag-views.md`.
+   A pre-existing daemonized-mount staleness bug was fixed with it
+   (SQLite connection across libfuse's `fork()`): the Access API is now
+   created lazily in the forked child.
+2. **PDF/EPUB text extraction (US-23, US-41).** The already-scoped
+   `pdftotext` shell-out adapter closes US-23; add an EPUB (zip+XHTML)
+   extractor alongside it. This makes `find fts:` cover the reference
+   library.
+3. **`audio.duration` extraction (US-24, US-37).** Parse MP3 frame
+   headers (or shell out to `ffprobe`) so spec smart values like
+   `audio.duration:5..8min` and playlist-length aggregation have data.
+4. **Ordered collections (US-36).** Smallest of the four; a `list`/ordered
+   `related` variant or an M3U-aware convention would cover playlists.
+
+## E2E testing plan toward alpha
+
+Existing suites (`tests/e2e_python/`) cover CLI, FUSE, metadata, network,
+web, and Postgres operations mechanically. The persona stories above call
+for workflow-level e2e tests that exercise features in combination, in
+the single-user local model (no network auth):
+
+| Suite (proposed) | Stories | Prereq |
+|---|---|---|
+| `test_project_workflow.py` | US-19, 20, 21, 22, 25 | none; mount a daemonized `metafs-fuse` and exercise `.tags` + `.tagviews.json` (regression for the fork/WAL fix) |
+| `test_reference_library.py` | US-23 | PDF/EPUB extraction |
+| `test_playlist_workflow.py` | US-24, 35, 36, 37 | duration extraction |
+| `test_research_workflow.py` | US-26..30 | none (cite resolution needs network; gate on availability) |
+| `test_photo_geo_workflow.py` | US-31..34, 42..44 | Geonames data configured |
+| `test_backup_recovery.py` | US-39, 40, 45..48 | none |
+
+Suggested order: land the four gaps, then write `test_project_workflow.py`
+and `test_backup_recovery.py` first (no external dependencies), then the
+extractor-dependent suites. The alpha acceptance bar for each persona is:
+its workflow suite passing in a single volume with `authEnabled=false`.

@@ -2,29 +2,61 @@
 
 #include "accessapi/IAccessApi.hpp"
 
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace metafs {
 
 // FUSE3 adapter (milestone 3): maps filesystem operations to the Access API.
 // The hierarchy (parent/name) is emulated on top of the item metadata as
 // upstream does; all operations require the volume to exist.
+//
+// Tag views (US-20, see docs/plans/tag-views.md): every item is visible
+// under ".tags/<tag>/<name>" (hierarchical tags nest), and items mapped in
+// the ".tagviews.json" volume-root item ({"<tag>": "<path>"}) are visible
+// under the configured path as well. Virtual entries are read-only.
 class FuseAdapter {
 public:
     FuseAdapter(AccessApiPtr api, std::string volume);
+    // Lazy variant for daemonized mounts: libfuse daemonizes by
+    // fork()ing inside fuse_main(), and a SQLite connection carried
+    // across a fork is undefined (the child serves a stale WAL
+    // snapshot forever). With this constructor the API is created on
+    // first use, in the forked child. metafs-fuse uses this.
+    explicit FuseAdapter(std::function<AccessApiPtr()> factory,
+                        std::string volume);
 
     // Initializes the fuse operations struct; returns the fuse_main argv.
     int run(int argc, char* argv[]);
 
-    AccessApiPtr api;
     std::string volume;
+
+    // A resolved path: either a real item or a virtual tag-view entry.
+    struct Resolved {
+        bool virtualEntry = false;
+        bool isDir = false;
+        std::string uid;
+        Json meta;
+    };
 
     // Path resolution helpers used by the FUSE callbacks.
     std::string uidForPath(const std::string& path);
     Json metaForPath(const std::string& path);
+    // Full resolution: the ".tags" tree, then the real tree, then the
+    // configured view paths. Throws Error(NoEntry) when nothing matches.
+    Resolved resolve(const std::string& path);
+    // Names visible in a directory: real children merged with virtual
+    // entries (".tags", tag sub-directories, view-mapped items).
+    std::vector<std::string> dirEntries(const std::string& path);
+    // True when a mutating operation must not touch this path: the
+    // ".tags" tree and virtual view entries are read-only. With
+    // creating=true a non-existing path is judged by its parent (only
+    // real directories accept new items).
+    bool blockedForWrite(const std::string& path, bool creating);
     int createFile(const std::string& path, mode_t mode);
     int createDir(const std::string& path, mode_t mode);
     int readFile(const std::string& path, char* buf, size_t size, off_t off);
@@ -49,6 +81,23 @@ private:
     std::string parentUidFor(const std::string& parentPath);
     // path -> uid cache (paths are stable within a mount)
     std::map<std::string, std::string> pathCache_;
+
+    AccessApiPtr api_;
+    std::function<AccessApiPtr()> apiFactory_;
+    // The API, created on first use when constructed with a factory.
+    AccessApiPtr& api();
+
+    // ".tagviews.json" view configuration, cached on the config item's
+    // uid/mtime/size so edits are picked up without remounting.
+    std::map<std::string, std::string> viewConfig_;
+    std::string viewConfigStamp_;
+    bool viewConfigLoaded_ = false;
+    void refreshViewConfig();
+    std::map<std::string, std::vector<std::string>> viewConfigComps();
+    Resolved resolveTags(const std::vector<std::string>& segs);
+    Resolved resolveView(const std::vector<std::string>& segs);
+    std::vector<std::string> tagDirEntries(
+        const std::vector<std::string>& segs);
 
 public:
     // uid -> open buffer for writes (simplified write model: full rewrite)

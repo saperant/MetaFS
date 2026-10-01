@@ -926,6 +926,253 @@ TEST(e2e_regression_duplicate_file_names_in_folder) {
     CHECK_EQ(items.size(), size_t(1));
 }
 
+// Tag views (US-20): items tagged in the volume show up under the
+// virtual ".tags/<tag>/<name>" tree and under the paths configured in
+// the ".tagviews.json" volume-root item.
+namespace {
+
+bool containsName(const std::vector<std::string>& names,
+                   const std::string& name) {
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+void tagItem(LocalAccessApi& api, const std::string& uid,
+             const std::string& tag) {
+    Json patch = Json::makeObject();
+    Json arr = Json::makeArray();
+    arr.push(tag);
+    patch.set("tags", arr);
+    api.itemMetaSet("testvol", uid, patch, {}, 0);
+}
+
+}  // namespace
+
+TEST(e2e_fuse_tag_views) {
+    std::string root = mkTempDir();
+    auto api = makeApi(root);
+    api->volumeCreate("testvol");
+
+    // a song at the root, tagged for the party project
+    std::string song = root + "/song.mp3";
+    writeFile(song, "audio data");
+    Json songMeta = api->itemPut("testvol", "song.mp3", "0", song);
+    std::string songUid = songMeta.get("uid").asString();
+    tagItem(*api, songUid, "party");
+
+    // a reference paper in a reference folder, hierarchical project tag
+    Json refs = api->itemMkdir("testvol", "refs", "0");
+    std::string refsUid = refs.get("uid").asString();
+    std::string paper = root + "/paper.pdf";
+    writeFile(paper, "paper content");
+    Json paperMeta = api->itemPut("testvol", "paper.pdf", refsUid, paper);
+    std::string paperUid = paperMeta.get("uid").asString();
+    tagItem(*api, paperUid, "proj/thesis");
+
+    FuseAdapter adapter(api, "testvol");
+
+    // the root shows the reserved .tags entry
+    std::vector<std::string> rootEntries = adapter.dirEntries("/");
+    CHECK(containsName(rootEntries, ".tags"));
+    CHECK(containsName(rootEntries, "refs"));
+
+    // the .tags tree walks the tag hierarchy
+    std::vector<std::string> tagsRoot = adapter.dirEntries("/.tags");
+    CHECK(containsName(tagsRoot, "party"));
+    CHECK(containsName(tagsRoot, "proj"));
+    std::vector<std::string> proj = adapter.dirEntries("/.tags/proj");
+    CHECK(containsName(proj, "thesis"));
+    std::vector<std::string> thesis = adapter.dirEntries("/.tags/proj/thesis");
+    CHECK(containsName(thesis, "paper.pdf"));
+
+    // resolution and reads through the tag tree hit the real items
+    FuseAdapter::Resolved r =
+        adapter.resolve("/.tags/party/song.mp3");
+    CHECK(r.virtualEntry);
+    CHECK_EQ(r.uid, songUid);
+    r = adapter.resolve("/.tags/proj/thesis/paper.pdf");
+    CHECK_EQ(r.uid, paperUid);
+    char buf[32] = {};
+    int n = adapter.readFile("/.tags/proj/thesis/paper.pdf", buf,
+                             sizeof(buf) - 1, 0);
+    CHECK_EQ(n, 13);
+    CHECK_EQ(std::string(buf, static_cast<size_t>(n)), std::string("paper content"));
+
+    // tag views are read-only
+    CHECK_EQ(adapter.createFile("/.tags/party/new.txt", 0644), -EROFS);
+    CHECK_EQ(adapter.createDir("/.tags/party/sub", 0755), -EROFS);
+    CHECK_EQ(adapter.removeFile("/.tags/party/song.mp3"), -EROFS);
+    CHECK_EQ(adapter.renameItem("/.tags/party/song.mp3", "/song2.mp3"),
+             -EROFS);
+
+    // colliding names under one tag fall back to "<name>~<uid>"
+    std::string dup1 = root + "/dup.txt";
+    writeFile(dup1, "one");
+    Json dup1Meta = api->itemPut("testvol", "dup.txt", "0", dup1);
+    Json dup2Folder = api->itemMkdir("testvol", "other", "0");
+    std::string dup2 = root + "/dup2.txt";
+    writeFile(dup2, "two");
+    Json dup2Meta = api->itemPut("testvol", "dup.txt",
+                                 dup2Folder.get("uid").asString(), dup2);
+    tagItem(*api, dup1Meta.get("uid").asString(), "party");
+    tagItem(*api, dup2Meta.get("uid").asString(), "party");
+    std::vector<std::string> party = adapter.dirEntries("/.tags/party");
+    std::string dup1Uid = dup1Meta.get("uid").asString();
+    std::string dup2Uid = dup2Meta.get("uid").asString();
+    // a colliding name is only reachable in the "<name>~<uid>" form
+    CHECK(!containsName(party, "dup.txt"));
+    CHECK(containsName(party, "dup.txt~" + dup1Uid));
+    CHECK(containsName(party, "dup.txt~" + dup2Uid));
+    r = adapter.resolve("/.tags/party/dup.txt~" + dup2Uid);
+    CHECK_EQ(r.uid, dup2Uid);
+    r = adapter.resolve("/.tags/party/dup.txt~" + dup1Uid);
+    CHECK_EQ(r.uid, dup1Uid);
+    bool bareThrew = false;
+    try {
+        adapter.resolve("/.tags/party/dup.txt");
+    } catch (const Error&) {
+        bareThrew = true;
+    }
+    CHECK(bareThrew);
+}
+
+TEST(e2e_fuse_tag_view_config) {
+    std::string root = mkTempDir();
+    auto api = makeApi(root);
+    api->volumeCreate("testvol");
+
+    // reference material in its own location, tagged for the project
+    Json refs = api->itemMkdir("testvol", "refs", "0");
+    std::string refsUid = refs.get("uid").asString();
+    std::string paper = root + "/paper.pdf";
+    writeFile(paper, "thesis references");
+    Json paperMeta = api->itemPut("testvol", "paper.pdf", refsUid, paper);
+    std::string paperUid = paperMeta.get("uid").asString();
+    tagItem(*api, paperUid, "proj/thesis");
+
+    // the view configuration is a volume-root item the user can edit
+    std::string cfgFile = root + "/views.json";
+    writeFile(cfgFile, "{\"proj/thesis\": \"Projects/Thesis\"}");
+    api->itemPut("testvol", ".tagviews.json", "0", cfgFile);
+
+    FuseAdapter adapter(api, "testvol");
+
+    // virtual directories appear along the configured path
+    std::vector<std::string> rootEntries = adapter.dirEntries("/");
+    CHECK(containsName(rootEntries, "Projects"));
+    std::vector<std::string> projects = adapter.dirEntries("/Projects");
+    CHECK(containsName(projects, "Thesis"));
+    std::vector<std::string> thesis = adapter.dirEntries("/Projects/Thesis");
+    CHECK(containsName(thesis, "paper.pdf"));
+
+    // the tagged paper is reachable through the view path
+    FuseAdapter::Resolved r = adapter.resolve("/Projects/Thesis/paper.pdf");
+    CHECK(r.virtualEntry);
+    CHECK_EQ(r.uid, paperUid);
+    char buf[32] = {};
+    int n = adapter.readFile("/Projects/Thesis/paper.pdf", buf,
+                             sizeof(buf) - 1, 0);
+    CHECK_EQ(n, 17);
+    CHECK_EQ(std::string(buf, static_cast<size_t>(n)),
+             std::string("thesis references"));
+
+    // view paths are read-only: no writes into a virtual directory
+    CHECK_EQ(adapter.createFile("/Projects/Thesis/new.txt", 0644), -EROFS);
+    CHECK_EQ(adapter.removeFile("/Projects/Thesis/paper.pdf"), -EROFS);
+
+    // a real directory at a view path merges real and virtual children
+    Json realProjects = api->itemMkdir("testvol", "Work", "0");
+    (void)realProjects;
+    std::string realFile = root + "/real.txt";
+    writeFile(realFile, "real child");
+    Json realMeta = api->itemPut("testvol", "real.txt",
+                                 realProjects.get("uid").asString(), realFile);
+    std::string realUid = realMeta.get("uid").asString();
+    std::string cfg2 = root + "/views2.json";
+    writeFile(cfg2, "{\"proj/thesis\": \"Work\"}");
+    api->itemPut("testvol", ".tagviews.json", "0", cfg2);
+    std::vector<std::string> work = adapter.dirEntries("/Work");
+    CHECK(containsName(work, "real.txt"));
+    CHECK(containsName(work, "paper.pdf"));
+    CHECK_EQ(adapter.resolve("/Work/paper.pdf").uid, paperUid);
+    CHECK_EQ(adapter.resolve("/Work/real.txt").uid, realUid);
+    // the real child stays writable, the virtual one does not
+    CHECK_EQ(adapter.removeFile("/Work/paper.pdf"), -EROFS);
+
+    // dropping the config removes the views; .tags keeps working. "Work"
+    // stays listed: it is a real folder. Its virtual child is gone.
+    Json all = api->itemFind("testvol", Json::makeObject(), "", false, 0, -1);
+    for (const auto& item : all.array())
+        if (item.get("name").asString() == ".tagviews.json")
+            api->itemRm("testvol", item.get("uid").asString());
+    CHECK(!containsName(adapter.dirEntries("/"), "Projects"));
+    CHECK(containsName(adapter.dirEntries("/"), "Work"));
+    CHECK(containsName(adapter.dirEntries("/Work"), "real.txt"));
+    CHECK(!containsName(adapter.dirEntries("/Work"), "paper.pdf"));
+    CHECK(containsName(adapter.dirEntries("/.tags/proj"), "thesis"));
+}
+
+TEST(e2e_fuse_tag_view_config_created_after_start) {
+    std::string root = mkTempDir();
+    auto api = makeApi(root);
+    api->volumeCreate("testvol");
+
+    std::string song = root + "/song.txt";
+    writeFile(song, "late config");
+    Json songMeta = api->itemPut("testvol", "song.txt", "0", song);
+    tagItem(*api, songMeta.get("uid").asString(), "party");
+
+    FuseAdapter adapter(api, "testvol");
+
+    // before any configuration exists the view path does not resolve
+    bool noEntry = false;
+    try {
+        adapter.resolve("/PartyStuff/song.txt");
+    } catch (const Error& e) {
+        noEntry = e.code() == Errc::NoEntry;
+    }
+    CHECK(noEntry);
+
+    // the configuration appears while the adapter is live
+    std::string cfgFile = root + "/views.json";
+    writeFile(cfgFile, "{\"party\": \"PartyStuff\"}");
+    api->itemPut("testvol", ".tagviews.json", "0", cfgFile);
+
+    FuseAdapter::Resolved r = adapter.resolve("/PartyStuff/song.txt");
+    CHECK_EQ(r.uid, songMeta.get("uid").asString());
+    CHECK(containsName(adapter.dirEntries("/"), "PartyStuff"));
+}
+
+TEST(e2e_fuse_lazy_api_factory) {
+    std::string root = mkTempDir();
+    auto api = makeApi(root);
+    api->volumeCreate("testvol");
+    std::string song = root + "/song.txt";
+    writeFile(song, "lazy");
+    Json songMeta = api->itemPut("testvol", "song.txt", "0", song);
+    (void)songMeta;
+
+    // the factory constructor creates the API on first use: this is how
+    // metafs-fuse builds the adapter so the SQLite connection is opened
+    // in the forked child of a daemonized mount
+    int created = 0;
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/test.db";
+    opts.authEnabled = false;
+    FuseAdapter adapter([&created, opts]() -> AccessApiPtr {
+        ++created;
+        return std::make_shared<LocalAccessApi>(opts);
+    }, "testvol");
+
+    CHECK_EQ(created, 0);
+    CHECK(containsName(adapter.dirEntries("/"), "song.txt"));
+    CHECK_EQ(created, 1);
+    CHECK(containsName(adapter.dirEntries("/"), "song.txt"));
+    CHECK_EQ(created, 1);  // created once, then reused
+    CHECK_EQ(adapter.resolve("/song.txt").meta.get("name").asString(),
+             std::string("song.txt"));
+}
+
 TEST(e2e_regression_volume_info_after_operations) {
     std::string root = mkTempDir();
     auto api = makeApi(root);

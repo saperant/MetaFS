@@ -34,28 +34,45 @@ int main(int argc, char** argv) {
         return 1;
     }
     try {
-        metafs::AccessApiPtr api;
+        metafs::LocalAccessApi::Options opts;
         if (!remote.empty()) {
             auto colon = remote.rfind(':');
             if (colon == std::string::npos) {
                 std::cerr << "metafs-fuse: --remote expects host:port\n";
                 return 1;
             }
-            api = std::make_shared<metafs::RemoteAccessApi>(
-                remote.substr(0, colon),
-                static_cast<uint16_t>(
-                    std::stoul(remote.substr(colon + 1))));
+        }
+        const char* root = std::getenv("METAFS_ROOT");
+        if (root) opts.root = root;
+        const char* db = std::getenv("METAFS_DB");
+        if (db) opts.dbPath = db;
+        // The API is created lazily, on first use inside the mounted
+        // daemon: libfuse daemonizes by fork()ing, and a SQLite
+        // connection carried across a fork serves a stale WAL
+        // snapshot forever. No connection may survive that fork: the
+        // volume is verified with a throwaway connection that is
+        // closed before fuse_main().
+        std::function<metafs::AccessApiPtr()> factory;
+        if (!remote.empty()) {
+            auto colon = remote.rfind(':');
+            std::string host = remote.substr(0, colon);
+            uint16_t port = static_cast<uint16_t>(
+                std::stoul(remote.substr(colon + 1)));
+            factory = [host, port] {
+                return std::make_shared<metafs::RemoteAccessApi>(host,
+                                                                  port);
+            };
         } else {
-            metafs::LocalAccessApi::Options opts;
-            const char* root = std::getenv("METAFS_ROOT");
-            if (root) opts.root = root;
-            const char* db = std::getenv("METAFS_DB");
-            if (db) opts.dbPath = db;
-            api = std::make_shared<metafs::LocalAccessApi>(opts);
+            factory = [opts] {
+                return std::make_shared<metafs::LocalAccessApi>(opts);
+            };
         }
         // volume must exist (security plan §6)
-        api->volumeInfo(volume);
-        metafs::FuseAdapter adapter(api, volume);
+        {
+            metafs::AccessApiPtr check = factory();
+            check->volumeInfo(volume);
+        }
+        metafs::FuseAdapter adapter(factory, volume);
         // Build argv for fuse_main
         std::vector<char*> fuseArgvPtrs;
         for (auto& s : fuseArgv) {
