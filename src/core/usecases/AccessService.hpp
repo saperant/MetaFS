@@ -98,11 +98,35 @@ public:
                         const std::function<void(const uint8_t*, int64_t)>& sink);
     Json itemMeta(const AuthContext& ctx, const std::string& vol,
                   const std::string& uid);
+    // Optimistic concurrency (milestone 7): when expectVersion > 0 it
+    // must match the item's current "version" or the write throws
+    // Errc::Conflict. Every successful meta write bumps "version" by 1
+    // (version stays system-controlled, like uid). expectVersion <= 0
+    // skips the check (legacy behavior).
     Json itemMetaSet(const AuthContext& ctx, const std::string& vol,
                      const std::string& uid, const Json& patch,
-                     const std::vector<std::string>& removeKeys);
+                     const std::vector<std::string>& removeKeys,
+                     int64_t expectVersion = 0);
     Json itemList(const AuthContext& ctx, const std::string& vol,
                   const std::string& parentUid);
+    // ---- related items (milestone 7; Zotero "Related" study) ----
+    // Symmetric, non-transitive links between items of one volume,
+    // stored in the "related" key (array of uids) on both items.
+    // Relating A to B also relates B to A; an existing link is a no-op.
+    // Write access is required on both items. Returns A's metadata.
+    Json itemRelate(const AuthContext& ctx, const std::string& vol,
+                    const std::string& uid,
+                    const std::vector<std::string>& targets);
+    // Remove links previously created by itemRelate (also symmetric).
+    // Throws Errc::NoEntry when the items are not related. Returns
+    // A's metadata.
+    Json itemUnrelate(const AuthContext& ctx, const std::string& vol,
+                      const std::string& uid,
+                      const std::vector<std::string>& targets);
+    // Metadata of all items related to the given one (read access).
+    // Items that no longer exist (purged) are skipped.
+    Json itemRelated(const AuthContext& ctx, const std::string& vol,
+                     const std::string& uid);
     Json itemFind(const AuthContext& ctx, const std::string& vol,
                  const Json& query, const std::string& sortKey, bool descending,
                  int64_t skip, int64_t limit);

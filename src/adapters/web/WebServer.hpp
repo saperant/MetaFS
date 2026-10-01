@@ -47,12 +47,15 @@ public:
     // rangeHeader: the request's Range header (optional, may be empty).
     // extraHeaders: response headers beyond the defaults (e.g.
     // Content-Range). Also an input for auth tokens in tests.
+    // ifUnmodifiedVersion: the request's If-Unmodified-Version header
+    // (milestone 7; optimistic concurrency on meta writes, may be empty).
     int handle(const std::string& method, const std::string& path,
                const std::string& query, const std::string& body,
                std::string& out, std::string& contentType,
                const std::string& rangeHeader = "",
                std::vector<std::string>& extraHeaders = noExtraHeaders(),
-               const std::string& contentRange = "");
+               const std::string& contentRange = "",
+               const std::string& ifUnmodifiedVersion = "");
 
 private:
     int routeVolumes(std::string& out);
@@ -78,11 +81,21 @@ private:
     int routeMetaGet(const std::string& vol, const std::string& uid,
                      std::string& out);
     int routeMetaSet(const std::string& vol, const std::string& uid,
-                     const std::string& body, std::string& out);
+                     const std::string& body, std::string& out,
+                     const std::string& ifUnmodifiedVersion = "");
     int routeMkdir(const std::string& vol, const std::string& name,
                    const std::string& query, std::string& out);
     int routeDelete(const std::string& vol, const std::string& uid,
                     std::string& out);
+    // Related items (milestone 7): GET lists the related items' metadata,
+    // POST body {"targets": [uid, ...]} relates, DELETE body {"targets":
+    // [uid, ...]} unrelates.
+    int routeRelated(const std::string& vol, const std::string& uid,
+                     std::string& out);
+    int routeRelate(const std::string& vol, const std::string& uid,
+                    const std::string& body, std::string& out);
+    int routeUnrelate(const std::string& vol, const std::string& uid,
+                      const std::string& body, std::string& out);
     // Streams the item's thumbnail PNG (generated lazily) into out.
     int routeThumb(const std::string& vol, const std::string& uid,
                    std::string& out, std::string& contentType);

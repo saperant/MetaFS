@@ -725,7 +725,8 @@ int WebServer::routeMetaGet(const std::string& vol, const std::string& uid,
 }
 
 int WebServer::routeMetaSet(const std::string& vol, const std::string& uid,
-                             const std::string& body, std::string& out) {
+                             const std::string& body, std::string& out,
+                             const std::string& ifUnmodifiedVersion) {
     Json patch;
     if (!Json::parse(body, patch) || !patch.isObject()) {
         Json err = Json::makeObject();
@@ -739,7 +740,97 @@ int WebServer::routeMetaSet(const std::string& vol, const std::string& uid,
     if (rm.isArray())
         for (const auto& k : rm.array())
             if (k.isString()) removeKeys.push_back(k.asString());
-    Json meta = api_->itemMetaSet(vol, uid, patch, removeKeys);
+    int64_t expectVersion = 0;
+    if (!ifUnmodifiedVersion.empty()) {
+        try {
+            expectVersion = std::stoll(ifUnmodifiedVersion);
+        } catch (const std::exception&) {
+            Json err = Json::makeObject();
+            err.set("status", 400);
+            err.set("error", "invalid If-Unmodified-Version header");
+            out = err.dump();
+            return 400;
+        }
+        if (expectVersion <= 0) {
+            Json err = Json::makeObject();
+            err.set("status", 400);
+            err.set("error", "If-Unmodified-Version must be positive");
+            out = err.dump();
+            return 400;
+        }
+    }
+    Json meta = api_->itemMetaSet(vol, uid, patch, removeKeys, expectVersion);
+    Json bodyOut = Json::makeObject();
+    bodyOut.set("status", 0);
+    bodyOut.set("result", meta);
+    out = bodyOut.dump();
+    return 200;
+}
+
+int WebServer::routeRelated(const std::string& vol, const std::string& uid,
+                            std::string& out) {
+    Json items = api_->itemRelated(vol, uid);
+    Json body = Json::makeObject();
+    body.set("status", 0);
+    body.set("count", static_cast<double>(items.size()));
+    body.set("results", items);
+    out = body.dump();
+    return 200;
+}
+
+int WebServer::routeRelate(const std::string& vol, const std::string& uid,
+                           const std::string& body, std::string& out) {
+    Json req;
+    if (!Json::parse(body, req) || !req.isObject()) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "invalid JSON body");
+        out = err.dump();
+        return 400;
+    }
+    std::vector<std::string> targets;
+    Json t = req.get("targets");
+    if (t.isArray())
+        for (const auto& e : t.array())
+            if (e.isString()) targets.push_back(e.asString());
+    if (targets.empty()) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "targets must be a non-empty array of uids");
+        out = err.dump();
+        return 400;
+    }
+    Json meta = api_->itemRelate(vol, uid, targets);
+    Json bodyOut = Json::makeObject();
+    bodyOut.set("status", 0);
+    bodyOut.set("result", meta);
+    out = bodyOut.dump();
+    return 200;
+}
+
+int WebServer::routeUnrelate(const std::string& vol, const std::string& uid,
+                             const std::string& body, std::string& out) {
+    Json req;
+    if (!Json::parse(body, req) || !req.isObject()) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "invalid JSON body");
+        out = err.dump();
+        return 400;
+    }
+    std::vector<std::string> targets;
+    Json t = req.get("targets");
+    if (t.isArray())
+        for (const auto& e : t.array())
+            if (e.isString()) targets.push_back(e.asString());
+    if (targets.empty()) {
+        Json err = Json::makeObject();
+        err.set("status", 400);
+        err.set("error", "targets must be a non-empty array of uids");
+        out = err.dump();
+        return 400;
+    }
+    Json meta = api_->itemUnrelate(vol, uid, targets);
     Json bodyOut = Json::makeObject();
     bodyOut.set("status", 0);
     bodyOut.set("result", meta);
@@ -850,7 +941,8 @@ int WebServer::handle(const std::string& method, const std::string& path,
                       std::string& out, std::string& contentType,
                       const std::string& rangeHeader,
                       std::vector<std::string>& extraHeaders,
-                      const std::string& contentRange) {
+                      const std::string& contentRange,
+                      const std::string& ifUnmodifiedVersion) {
     const std::string& reqBody = bodyIn;
     contentType = "application/json";
     // tests may pass the query inside the path (serve-loop splits it);
@@ -959,7 +1051,15 @@ int WebServer::handle(const std::string& method, const std::string& path,
         if (segs.size() >= 3 && segs[1] == "meta") {
             if (method == "GET") return routeMetaGet(segs[0], segs[2], out);
             if (method == "POST" || method == "PATCH")
-                return routeMetaSet(segs[0], segs[2], reqBody, out);
+                return routeMetaSet(segs[0], segs[2], reqBody, out,
+                                    ifUnmodifiedVersion);
+        }
+        if (segs.size() >= 3 && segs[1] == "related") {
+            if (method == "GET") return routeRelated(segs[0], segs[2], out);
+            if (method == "POST")
+                return routeRelate(segs[0], segs[2], reqBody, out);
+            if (method == "DELETE")
+                return routeUnrelate(segs[0], segs[2], reqBody, out);
         }
         if (segs.size() >= 3 && segs[1] == "mkdir") {
             if (method == "POST")
@@ -992,9 +1092,10 @@ int WebServer::handle(const std::string& method, const std::string& path,
         body.set("status", 400);
         body.set("error", e.what());
         out = body.dump();
-        return e.code() == Errc::AuthFailed || e.code() == Errc::AuthRequired
-                   ? 401
-                   : 400;
+        if (e.code() == Errc::AuthFailed || e.code() == Errc::AuthRequired)
+            return 401;
+        if (e.code() == Errc::Conflict) return 409;
+        return 400;
     } catch (const std::exception& e) {
         Json body = Json::makeObject();
         body.set("status", 500);
@@ -1030,7 +1131,7 @@ void WebServer::serve() {
         ssize_t n;
         bool headerDone = false;
         std::string method, path, query, authHeader, rangeHeader,
-            contentRangeHeader;
+            contentRangeHeader, ifUnmodifiedVersion;
         size_t contentLength = 0;
         while (!headerDone && (n = ::recv(fd, buf, sizeof(buf), 0)) > 0) {
             raw.append(buf, buf + n);
@@ -1061,6 +1162,9 @@ void WebServer::serve() {
             if (line.rfind("Content-Range:", 0) == 0)
                 contentRangeHeader =
                     line.substr(std::strlen("Content-Range:"));
+            if (line.rfind("If-Unmodified-Version:", 0) == 0)
+                ifUnmodifiedVersion =
+                    line.substr(std::strlen("If-Unmodified-Version:"));
             if (line.rfind("Content-Length:", 0) == 0)
                 contentLength =
                     std::stoul(
@@ -1081,6 +1185,14 @@ void WebServer::serve() {
                std::isspace(static_cast<unsigned char>(
                    contentRangeHeader.back())))
             contentRangeHeader.pop_back();
+        while (!ifUnmodifiedVersion.empty() &&
+               std::isspace(static_cast<unsigned char>(
+                   ifUnmodifiedVersion.front())))
+            ifUnmodifiedVersion.erase(ifUnmodifiedVersion.begin());
+        while (!ifUnmodifiedVersion.empty() &&
+               std::isspace(static_cast<unsigned char>(
+                   ifUnmodifiedVersion.back())))
+            ifUnmodifiedVersion.pop_back();
         // enforce auth on /{volume} routes (security plan §1); browsers
         // cannot set the Authorization header on <img> tags, so the token
         // may also arrive as ?token=<jwt> in the query string
@@ -1112,7 +1224,8 @@ void WebServer::serve() {
         std::string contentType;
         std::vector<std::string> extraHeaders;
         int status = handle(method, path, query, body, out, contentType,
-                            rangeHeader, extraHeaders, contentRangeHeader);
+                            rangeHeader, extraHeaders, contentRangeHeader,
+                            ifUnmodifiedVersion);
         if (extraHeaders.empty())
             respond(fd, status, out, contentType);
         else

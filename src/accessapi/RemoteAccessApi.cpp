@@ -307,7 +307,8 @@ Json RemoteAccessApi::itemMeta(const std::string& vol, const std::string& uid) {
 
 Json RemoteAccessApi::itemMetaSet(const std::string& vol,
                                   const std::string& uid, const Json& patch,
-                                  const std::vector<std::string>& removeKeys) {
+                                  const std::vector<std::string>& removeKeys,
+                                  int64_t expectVersion) {
     Json args = Json::makeObject();
     args.set("vol", vol);
     args.set("uid", uid);
@@ -315,6 +316,7 @@ Json RemoteAccessApi::itemMetaSet(const std::string& vol,
     Json rm = Json::makeArray();
     for (const auto& k : removeKeys) rm.push(k);
     args.set("remove", rm);
+    args.set("expectVersion", static_cast<double>(expectVersion));
     return callChecked("item.metaSet", args);
 }
 
@@ -453,6 +455,38 @@ Json RemoteAccessApi::itemVersions(const std::string& vol,
     args.set("vol", vol);
     args.set("uid", uid);
     return callChecked("item.versions", args);
+}
+
+Json RemoteAccessApi::itemRelate(const std::string& vol,
+                                 const std::string& uid,
+                                 const std::vector<std::string>& targets) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    Json t = Json::makeArray();
+    for (const auto& u : targets) t.push(u);
+    args.set("targets", t);
+    return callChecked("item.relate", args);
+}
+
+Json RemoteAccessApi::itemUnrelate(const std::string& vol,
+                                   const std::string& uid,
+                                   const std::vector<std::string>& targets) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    Json t = Json::makeArray();
+    for (const auto& u : targets) t.push(u);
+    args.set("targets", t);
+    return callChecked("item.unrelate", args);
+}
+
+Json RemoteAccessApi::itemRelated(const std::string& vol,
+                                  const std::string& uid) {
+    Json args = Json::makeObject();
+    args.set("vol", vol);
+    args.set("uid", uid);
+    return callChecked("item.related", args);
 }
 
 Json RemoteAccessApi::itemMkdir(const std::string& vol, const std::string& name,

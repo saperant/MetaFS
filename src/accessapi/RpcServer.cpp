@@ -201,7 +201,8 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
     if (method == "item.metaSet")
         return access_->itemMetaSet(ctx, vol, args.get("uid").asString(),
                                     args.get("patch"),
-                                    stringArray(args.get("remove")));
+                                    stringArray(args.get("remove")),
+                                    args.get("expectVersion").asInt(0));
     if (method == "item.list")
         return access_->itemList(ctx, vol, args.get("parent").asString("0"));
     if (method == "item.find")
@@ -247,6 +248,14 @@ Json RpcServer::dispatch(const std::string& method, const Json& args) {
                                  args.get("newParent").asString());
     if (method == "item.versions")
         return access_->itemVersions(ctx, vol, args.get("uid").asString());
+    if (method == "item.relate")
+        return access_->itemRelate(ctx, vol, args.get("uid").asString(),
+                                   stringArray(args.get("targets")));
+    if (method == "item.unrelate")
+        return access_->itemUnrelate(ctx, vol, args.get("uid").asString(),
+                                    stringArray(args.get("targets")));
+    if (method == "item.related")
+        return access_->itemRelated(ctx, vol, args.get("uid").asString());
     if (method == "item.mkdir")
         return access_->itemPutFolder(ctx, vol,
                                       args.get("parent").asString("0"),

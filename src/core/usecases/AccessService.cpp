@@ -853,10 +853,15 @@ Json AccessService::itemMeta(const AuthContext& ctx, const std::string& vol,
 }
 Json AccessService::itemMetaSet(const AuthContext& ctx, const std::string& vol,
                                 const std::string& uid, const Json& patch,
-                                const std::vector<std::string>& removeKeys) {
+                                const std::vector<std::string>& removeKeys,
+                                int64_t expectVersion) {
     requireVolume(vol);
     Item item = loadItem(vol, uid);
     checkWrite(ctx, vol, item);
+    if (expectVersion > 0 && item.version() != expectVersion)
+        throw Error(Errc::Conflict,
+                    "stale version " + std::to_string(item.version()) +
+                        " (expected " + std::to_string(expectVersion) + ")");
     Json meta = item.meta();
     meta.merge(patch);
     for (const auto& key : removeKeys) meta.removePath(key);
@@ -881,6 +886,9 @@ Json AccessService::itemMetaSet(const AuthContext& ctx, const std::string& vol,
     // system controlled; mtime/otime may be set by the user)
     meta.set("utime", static_cast<double>(nowSec()));
     meta.set("uid", uid);
+    // every meta write is a new revision of the metadata (milestone 7:
+    // optimistic concurrency; the number is system-controlled like uid)
+    meta.set("version", static_cast<double>(item.version() + 1));
     Item updated(meta);
     updated.setUid(uid);
     items_->upsertItem(vol, updated);
@@ -890,6 +898,129 @@ Json AccessService::itemMetaSet(const AuthContext& ctx, const std::string& vol,
     fireTrigger("meta", vol, updated, keys);
     indexItemText(vol, updated);
     return meta;
+}
+namespace {
+// uids of a "related" array; empty when the key is absent or not an array.
+std::vector<std::string> relatedUids(const Json& meta) {
+    std::vector<std::string> out;
+    Json rel = meta.get("related");
+    if (rel.isArray())
+        for (const auto& e : rel.array())
+            if (e.isString()) out.push_back(e.asString());
+    return out;
+}
+Json relatedArray(const std::vector<std::string>& uids) {
+    Json out = Json::makeArray();
+    for (const auto& u : uids) out.push(u);
+    return out;
+}
+}  // namespace
+Json AccessService::itemRelate(const AuthContext& ctx, const std::string& vol,
+                                const std::string& uid,
+                                const std::vector<std::string>& targets) {
+    requireVolume(vol);
+    if (targets.empty()) throw Error(Errc::Invalid, "no related items given");
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, vol, item);
+    std::vector<std::string> mine = relatedUids(item.meta());
+    // first pass: validate the whole batch so a bad target leaves no
+    // partial links behind (atomic on failure)
+    std::vector<std::string> linked;  // targets newly linked this call
+    std::vector<Item> others;
+    for (const auto& t : targets) {
+        if (!validUid(t)) throw Error(Errc::Invalid, "invalid uid: " + t);
+        if (t == uid) throw Error(Errc::Invalid, "cannot relate an item to itself");
+        bool present = std::find(mine.begin(), mine.end(), t) != mine.end() ||
+                        std::find(linked.begin(), linked.end(), t) != linked.end();
+        if (present) continue;  // symmetric already, or repeated in this call
+        Item other = loadItem(vol, t);
+        checkWrite(ctx, vol, other);
+        linked.push_back(t);
+        others.push_back(other);
+    }
+    if (linked.empty()) return item.meta();
+    // second pass: write the symmetric links
+    for (size_t i = 0; i < linked.size(); ++i) {
+        const Item& other = others[i];
+        std::vector<std::string> theirs = relatedUids(other.meta());
+        theirs.push_back(uid);
+        Json om = other.meta();
+        om.set("related", relatedArray(theirs));
+        om.set("utime", static_cast<double>(nowSec()));
+        om.set("version",
+               static_cast<double>(other.version() + 1));
+        Item ou(om);
+        ou.setUid(linked[i]);
+        items_->upsertItem(vol, ou);
+        fireTrigger("meta", vol, ou, {"related"});
+    }
+    for (const auto& t : linked) mine.push_back(t);
+    Json meta = item.meta();
+    meta.set("related", relatedArray(mine));
+    meta.set("utime", static_cast<double>(nowSec()));
+    meta.set("version", static_cast<double>(item.version() + 1));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    fireTrigger("meta", vol, updated, {"related"});
+    indexItemText(vol, updated);
+    return meta;
+}
+Json AccessService::itemUnrelate(const AuthContext& ctx, const std::string& vol,
+                                 const std::string& uid,
+                                 const std::vector<std::string>& targets) {
+    requireVolume(vol);
+    if (targets.empty()) throw Error(Errc::Invalid, "no related items given");
+    Item item = loadItem(vol, uid);
+    checkWrite(ctx, vol, item);
+    std::vector<std::string> mine = relatedUids(item.meta());
+    for (const auto& t : targets) {
+        if (!validUid(t)) throw Error(Errc::Invalid, "invalid uid: " + t);
+        if (std::find(mine.begin(), mine.end(), t) == mine.end())
+            throw Error(Errc::NoEntry, "items are not related: " + uid + " " + t);
+        Item other = loadItem(vol, t);
+        checkWrite(ctx, vol, other);
+        std::vector<std::string> theirs = relatedUids(other.meta());
+        theirs.erase(std::remove(theirs.begin(), theirs.end(), uid),
+                     theirs.end());
+        Json om = other.meta();
+        if (theirs.empty()) om.remove("related");
+        else om.set("related", relatedArray(theirs));
+        om.set("utime", static_cast<double>(nowSec()));
+        om.set("version", static_cast<double>(other.version() + 1));
+        Item ou(om);
+        ou.setUid(t);
+        items_->upsertItem(vol, ou);
+        fireTrigger("meta", vol, ou, {"related"});
+        mine.erase(std::remove(mine.begin(), mine.end(), t), mine.end());
+    }
+    Json meta = item.meta();
+    if (mine.empty()) meta.remove("related");
+    else meta.set("related", relatedArray(mine));
+    meta.set("utime", static_cast<double>(nowSec()));
+    meta.set("version", static_cast<double>(item.version() + 1));
+    Item updated(meta);
+    updated.setUid(uid);
+    items_->upsertItem(vol, updated);
+    fireTrigger("meta", vol, updated, {"related"});
+    indexItemText(vol, updated);
+    return meta;
+}
+Json AccessService::itemRelated(const AuthContext& ctx, const std::string& vol,
+                                const std::string& uid) {
+    requireVolume(vol);
+    Item item = loadItem(vol, uid);
+    checkRead(ctx, vol, item);
+    Json out = Json::makeArray();
+    for (const auto& t : relatedUids(item.meta())) {
+        auto opt = items_->getItem(vol, t);
+        if (!opt) continue;  // purged target: dangling link, skip
+        checkRead(ctx, vol, *opt);
+        Json meta = opt->meta();
+        meta.set("uid", opt->uid());
+        out.push(meta);
+    }
+    return out;
 }
 Json AccessService::itemList(const AuthContext& ctx, const std::string& vol,
                              const std::string& parentUid) {
@@ -1076,6 +1207,21 @@ bool AccessService::itemPurge(const AuthContext& ctx, const std::string& vol,
     checkWrite(ctx, vol, item);
     // purge trigger (spec 1.1.3): item discharged entirely
     fireTrigger("purge", vol, item);
+    // related items (milestone 7): drop links pointing at the purged
+    // item so no dangling uids remain in the volume
+    for (const auto& other : items_->allItems(vol, true)) {
+        if (other.uid() == uid) continue;
+        std::vector<std::string> rel = relatedUids(other.meta());
+        if (std::find(rel.begin(), rel.end(), uid) == rel.end()) continue;
+        rel.erase(std::remove(rel.begin(), rel.end(), uid), rel.end());
+        Json m = other.meta();
+        if (rel.empty()) m.remove("related");
+        else m.set("related", relatedArray(rel));
+        m.set("utime", static_cast<double>(nowSec()));
+        Item updated(m);
+        updated.setUid(other.uid());
+        items_->upsertItem(vol, updated);
+    }
     // version chains: splice neighbors around the purged revision so the
     // chain stays navigable (the purged content is gone for good)
     std::string prior = item.meta().get("prior").asString("");

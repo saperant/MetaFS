@@ -957,6 +957,78 @@ TEST(web_auth_required_on_volume_routes) {
     CHECK_EQ(st, 401);  // bad credentials -> Error(AuthFailed) -> 401
 }
 
+// related items + optimistic concurrency over REST (milestone 7)
+TEST(web_related_and_concurrency_routes) {
+    std::string root = mkTempDir();
+    LocalAccessApi::Options opts;
+    opts.root = root;
+    opts.dbPath = root + "/api.db";
+    opts.authEnabled = true;
+    auto api = std::make_shared<LocalAccessApi>(opts);
+    WebServer server(api, "127.0.0.1", 0);
+    api->authRegister("alice", "password123", true);
+    api->volumeCreate("alpha");
+
+    std::string out, ct;
+    int st = server.handle("PUT", "/alpha/files/a.txt?parent=0", "",
+                           "alpha", out, ct);
+    CHECK_EQ(st, 200);
+    std::string a = Json::parse(out).get("uid").asString();
+    st = server.handle("PUT", "/alpha/files/b.txt?parent=0", "",
+                       "bravo", out, ct);
+    CHECK_EQ(st, 200);
+    std::string b = Json::parse(out).get("uid").asString();
+
+    // relate via POST /{vol}/related/{uid}
+    Json req = Json::makeObject();
+    Json targets = Json::makeArray();
+    targets.push(b);
+    req.set("targets", targets);
+    st = server.handle("POST", "/alpha/related/" + a, "", req.dump(), out, ct);
+    CHECK_EQ(st, 200);
+    // symmetric: b's metadata lists a
+    server.handle("GET", "/alpha/meta/" + b, "", "", out, ct);
+    CHECK_EQ(Json::parse(out).get("result").get("related").array()[0]
+                 .asString(),
+             a);
+
+    // list related
+    st = server.handle("GET", "/alpha/related/" + a, "", "", out, ct);
+    CHECK_EQ(st, 200);
+    Json listed = Json::parse(out);
+    CHECK_EQ(listed.get("count").asInt(0), int64_t(1));
+    CHECK_EQ(listed.get("results").array()[0].get("uid").asString(), b);
+
+    // unrelate via DELETE with a targets body
+    st = server.handle("DELETE", "/alpha/related/" + a, "", req.dump(), out,
+                       ct);
+    CHECK_EQ(st, 200);
+    st = server.handle("GET", "/alpha/related/" + a, "", "", out, ct);
+    CHECK_EQ(Json::parse(out).get("count").asInt(0), int64_t(0));
+
+    // If-Unmodified-Version: relate bumped a's version to 2, unrelate to 3
+    std::vector<std::string> extra;
+    Json patch = Json::makeObject();
+    patch.set("rating", 5.0);
+    st = server.handle("POST", "/alpha/meta/" + a, "", patch.dump(), out, ct,
+                       "", extra, "", "3");
+    CHECK_EQ(st, 200);
+    CHECK_EQ(Json::parse(out).get("result").get("version").asInt(0),
+             int64_t(4));
+    // the same expectation is now stale: 409 Conflict
+    st = server.handle("POST", "/alpha/meta/" + a, "", patch.dump(), out, ct,
+                       "", extra, "", "3");
+    CHECK_EQ(st, 409);
+    // current version still passes
+    st = server.handle("POST", "/alpha/meta/" + a, "", patch.dump(), out, ct,
+                       "", extra, "", "4");
+    CHECK_EQ(st, 200);
+    // garbage header: 400
+    st = server.handle("POST", "/alpha/meta/" + a, "", patch.dump(), out, ct,
+                       "", extra, "", "abc");
+    CHECK_EQ(st, 400);
+}
+
 TEST(web_ui_served_without_auth) {
     std::string root = mkTempDir();
     LocalAccessApi::Options opts;
@@ -1136,6 +1208,32 @@ TEST(rpc_dispatch_full_surface) {
     ok("item.versions", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
     ok("item.duplicates", R"({"vol":"rpcvol"})");
     ok("item.trigger", R"({"vol":"rpcvol"})");
+
+    // related items (milestone 7): symmetric links over the wire
+    Json second = ok("item.putData",
+                     R"({"vol":"rpcvol","name":"other.txt","parent":"0","data_b64":"b3RoZXI="})");
+    std::string otherUid = second.get("uid").asString();
+    Json rel = ok("item.relate", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid +
+                                     "\",\"targets\":[\"" + otherUid + "\"]}");
+    CHECK_EQ(rel.get("related").array().size(), size_t(1));
+    Json relList = ok("item.related", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid + "\"}");
+    CHECK_EQ(relList.size(), size_t(1));
+    CHECK_EQ(relList.array()[0].get("uid").asString(), otherUid);
+    ok("item.unrelate", "{\"vol\":\"rpcvol\",\"uid\":\"" + uid +
+                            "\",\"targets\":[\"" + otherUid + "\"]}");
+    // optimistic concurrency over the wire: a stale version conflicts
+    Json cur = ok("item.meta", "{\"vol\":\"rpcvol\",\"uid\":\"" + otherUid + "\"}");
+    int64_t ver = cur.get("version").asInt(1);
+    Json staleArgs = Json::parse(
+        "{\"vol\":\"rpcvol\",\"uid\":\"" + otherUid +
+        "\",\"patch\":{\"k\":1},\"remove\":[],\"expectVersion\":" +
+        std::to_string(ver) + "}");
+    staleArgs.set("token", token);
+    Json staleResp = call("item.metaSet", staleArgs);
+    CHECK_EQ(staleResp.get("code").asString(), std::string("ok"));
+    // now the same expectation is stale: the write must conflict
+    Json conflictResp = call("item.metaSet", staleArgs);
+    CHECK_EQ(conflictResp.get("code").asString(), std::string("conflict"));
 
     // saved searches
     ok("search.save", R"({"vol":"rpcvol","name":"twenty","query":{"year":2024},"sort":"","descending":false})");

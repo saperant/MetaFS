@@ -178,8 +178,10 @@ Json PgAccessApi::itemMeta(const std::string& vol, const std::string& uid) {
 
 Json PgAccessApi::itemMetaSet(const std::string& vol, const std::string& uid,
                              const Json& patch,
-                             const std::vector<std::string>& removeKeys) {
-    return access_->itemMetaSet(ambientContext(), vol, uid, patch, removeKeys);
+                             const std::vector<std::string>& removeKeys,
+                             int64_t expectVersion) {
+    return access_->itemMetaSet(ambientContext(), vol, uid, patch, removeKeys,
+                                expectVersion);
 }
 
 Json PgAccessApi::itemList(const std::string& vol, const std::string& parentUid) {
@@ -247,6 +249,22 @@ Json PgAccessApi::itemMove(const std::string& vol, const std::string& uid,
 Json PgAccessApi::itemVersions(const std::string& vol,
                                const std::string& uid) {
     return access_->itemVersions(ambientContext(), vol, uid);
+}
+
+Json PgAccessApi::itemRelate(const std::string& vol, const std::string& uid,
+                              const std::vector<std::string>& targets) {
+    return access_->itemRelate(ambientContext(), vol, uid, targets);
+}
+
+Json PgAccessApi::itemUnrelate(const std::string& vol,
+                               const std::string& uid,
+                               const std::vector<std::string>& targets) {
+    return access_->itemUnrelate(ambientContext(), vol, uid, targets);
+}
+
+Json PgAccessApi::itemRelated(const std::string& vol,
+                              const std::string& uid) {
+    return access_->itemRelated(ambientContext(), vol, uid);
 }
 
 Json PgAccessApi::itemMkdir(const std::string& vol, const std::string& name,

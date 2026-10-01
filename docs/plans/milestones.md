@@ -93,6 +93,40 @@ Linux, following Clean Architecture.
 * Binds loopback by default; binding other addresses requires explicit
   configuration (see security plan).
 
+## Milestone 7 — Zotero-inspired features (relations, concurrency)
+
+Study of Zotero (github.com/zotero/zotero) produced a feature gap list;
+the milestones below close the gaps that fit MetaFS. Search, saved
+searches, trash, duplicates, version chains, volume sharing, and citation
+resolution already match or exceed Zotero — no work needed there.
+
+* **Related items (n-ary symmetric links).** Zotero's "Related" tab links
+  any two items in a library; links are symmetric (A→B implies B→A) and
+  not transitive. MetaFS only has tree (`parent`) and linear version
+  (`next`/`prior`) relations today. Implement as a `related` metadata
+  key holding an array of uids, maintained symmetrically by the
+  AccessService (`itemRelate`, `itemUnrelate`, `itemRelated`), same-volume
+  only. CLI: `mfs relate <uid> <uid>...`, `mfs unrelate`, `mfs related
+  <uid>`. Searchable via MQL as an ordinary key.
+* **Optimistic concurrency on metadata writes.** Zotero sync's conflict
+  model rests on per-item version numbers checked on every write.
+  MetaFS has the `version` key but never enforces it. `itemMetaSet`
+  gains an optional expected-version parameter; a mismatch throws
+  `Errc::Conflict`. CLI `mfs meta --expect-version N`, REST header
+  `If-Unmodified-Version` (integer) mapped to the same check.
+* **PDF text extraction adapter** (deferred): a `TextProvider` adapter
+  shelling out to `pdftotext` so "everything" full-text search covers
+  PDFs like Zotero's `fulltext.js`. Optional build, no new linked
+  dependency in core.
+* **Citation metadata interchange** (deferred): export of `citation.*`
+  metadata to CSL JSON / BibTeX (use case + adapter, no core change).
+* **Collections convention** (documented, not built): multi-membership
+  grouping is served by hierarchical tags (`proj/thesis`) plus saved
+  searches; revisit a `collections` key only if real usage demands it.
+* **Sync conflict reporting** (deferred): `mfs sync --report-conflicts`
+  mode that reports version conflicts instead of silently picking a
+  side.
+
 ## Testing strategy per milestone
 
 * Every milestone: unit tests (`tests/`, CTest).
