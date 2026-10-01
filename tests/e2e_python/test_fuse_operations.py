@@ -13,22 +13,21 @@ import json
 import time
 import signal
 
-# Add parent directory to path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Add this directory to the path so the harness import works both when
+# run as a script and as a package module (python -m tests.e2e_python...)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from .test_cli_operations import MetaFSTestHarness, get_mfs_cli
+from test_cli_operations import MetaFSTestHarness, get_mfs_cli
 
 
 def get_mfs_fuse():
     """Get the path to the metafs-fuse binary."""
     # Look in build directory
     build_dir = os.path.join(os.path.dirname(__file__), "..", "..", "build")
-    build2_dir = os.path.join(os.path.dirname(__file__), "..", "..", "build2", "src")
     fuse_paths = [
-        os.path.join(build2_dir, "metafs-fuse"),
         os.path.join(build_dir, "metafs-fuse"),
+        os.path.join(build_dir, "src", "metafs-fuse"),
         os.path.join(build_dir, "src", "bin", "metafs-fuse"),
-        "/tmp/metafs_build/src/metafs-fuse",
         "/usr/local/bin/metafs-fuse",
         "/usr/bin/metafs-fuse",
     ]
@@ -103,25 +102,18 @@ class FuseTestHarness:
             text=True
         )
         
-        # Wait for mount to be ready
+        # Wait for the mount to be ready: the directory itself is always
+        # listable, so "ls works" says nothing — require a real mount
         start_time = time.time()
         mounted = False
         while time.time() - start_time < timeout:
-            # Check if mount point has files
-            try:
-                # Try to list the mount point
-                result = subprocess.run(
-                    ["ls", self.mount_point],
-                    capture_output=True,
-                    text=True,
-                    timeout=5
-                )
-                if result.returncode == 0:
-                    mounted = True
-                    break
-            except:
-                pass
-            time.sleep(0.5)
+            if os.path.ismount(self.mount_point):
+                mounted = True
+                break
+            if self.fuse_process.poll() is not None:
+                _, stderr = self.fuse_process.communicate()
+                raise RuntimeError(f"FUSE process exited early: {stderr}")
+            time.sleep(0.1)
         
         if not mounted:
             self.stop_fuse()
@@ -159,13 +151,7 @@ class FuseTestHarness:
     def is_mounted(self):
         """Check if the mount point is active."""
         try:
-            result = subprocess.run(
-                ["ls", self.mount_point],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            return result.returncode == 0
+            return os.path.ismount(self.mount_point)
         except:
             return False
     

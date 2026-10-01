@@ -41,12 +41,16 @@ class NetworkTestHarness:
         self.server_process = None
         self.server_port = 21080
         self.server_host = "127.0.0.1"
+        # Session token of the bootstrap admin (network mode requires
+        # a token for everything except auth.register/login)
+        self.token = None
     
     def _find_binary(self, name):
         """Find a MetaFS binary."""
         build_dir = os.path.join(os.path.dirname(__file__), "..", "..", "build")
         paths = [
             os.path.join(build_dir, name),
+            os.path.join(build_dir, "src", name),
             os.path.join(build_dir, "src", "bin", name),
             "/usr/local/bin/" + name,
             "/usr/bin/" + name,
@@ -146,10 +150,28 @@ class NetworkTestHarness:
         except subprocess.TimeoutExpired:
             raise TimeoutError(f"CLI command timed out: {' '.join(cmd)}")
     
-    def create_volume(self, name):
-        """Create a volume via network."""
+    def ensure_auth(self):
+        """Register the bootstrap admin and log in; returns the token.
+
+        Network mode is authenticated (security plan): every RPC except
+        auth.register/auth.login requires a session token.
+        """
+        if self.token:
+            return self.token
+        self.register_user("netadmin", "netpass123", admin=True)
+        result = self.login("netadmin", "netpass123")
+        output = (result.stdout or "") + (result.stderr or "")
+        assert "token:" in output, f"login failed: {output}"
+        self.token = output.split("token:")[-1].strip()
+        return self.token
+
+    def create_volume(self, name, token=None):
+        """Create a volume via network (requires an authenticated user)."""
+        if token is None:
+            token = self.ensure_auth()
         result = self.run_cli([
             "--remote", f"{self.server_host}:{self.server_port}",
+            "--token", token,
             "volume", "create", name
         ], check=False)
         return result.returncode == 0
@@ -220,27 +242,31 @@ def test_network_volume_operations(harness):
     """Test volume operations over network."""
     print("Testing network volume operations...")
     harness.start_server()
-    
+    token = harness.ensure_auth()
+
     # Create a volume
     result = harness.run_cli([
         "--remote", f"{harness.server_host}:{harness.server_port}",
+        "--token", token,
         "volume", "create", "network_test"
     ], check=False)
     assert result.returncode == 0, f"Volume create failed: {result.stderr}"
     print("  ✓ Volume created")
-    
+
     # List volumes
     result = harness.run_cli([
         "--remote", f"{harness.server_host}:{harness.server_port}",
+        "--token", token,
         "volume", "list"
     ], check=False)
     assert result.returncode == 0, f"Volume list failed: {result.stderr}"
     assert "network_test" in result.stdout, "Volume not in list"
     print("  ✓ Volume listed")
-    
+
     # Get volume info
     result = harness.run_cli([
         "--remote", f"{harness.server_host}:{harness.server_port}",
+        "--token", token,
         "volume", "info", "network_test"
     ], check=False)
     assert result.returncode == 0, f"Volume info failed: {result.stderr}"
@@ -251,6 +277,7 @@ def test_network_volume_operations(harness):
     # Drop volume
     result = harness.run_cli([
         "--remote", f"{harness.server_host}:{harness.server_port}",
+        "--token", token,
         "volume", "drop", "network_test"
     ], check=False)
     assert result.returncode == 0, f"Volume drop failed: {result.stderr}"
@@ -290,16 +317,16 @@ def test_network_file_operations(harness):
     """Test file operations over network."""
     print("Testing network file operations...")
     harness.start_server()
-    
-    # Create a volume
-    harness.create_volume("file_test")
-    
-    # Register and login
+
+    # Register and login first: the volume must belong to this user
     harness.register_user("fileuser", "filepass123")
     login_result = harness.login("fileuser", "filepass123")
     token_line = login_result.stdout.strip()
     token = token_line.split("token:")[-1].strip()
-    
+
+    # Create a volume as that user
+    assert harness.create_volume("file_test", token=token), "Volume create failed"
+
     # Create a temporary file to upload
     test_file = os.path.join(harness.temp_dir, "test_upload.txt")
     with open(test_file, "w") as f:
@@ -327,14 +354,14 @@ def test_network_parent_flag(harness):
     print("Testing --parent flag over network...")
     harness.start_server()
     
-    # Create a volume
-    harness.create_volume("parent_test")
-    
-    # Register and login
+    # Register and login first: the volume must belong to this user
     harness.register_user("parentuser", "parentpass123")
     login_result = harness.login("parentuser", "parentpass123")
     token = login_result.stdout.strip().split("token:")[-1].strip()
-    
+
+    # Create a volume as that user
+    assert harness.create_volume("parent_test", token=token), "Volume create failed"
+
     # Create a folder
     result = harness.run_cli([
         "--remote", f"{harness.server_host}:{harness.server_port}",
@@ -392,13 +419,13 @@ def test_network_concurrent_operations(harness):
     print("Testing concurrent network operations...")
     harness.start_server()
     
-    # Create a volume
-    harness.create_volume("concurrent_test")
-    
-    # Register and login
+    # Register and login first: the volume must belong to this user
     harness.register_user("concurrentuser", "concurrentpass123")
     login_result = harness.login("concurrentuser", "concurrentpass123")
     token = login_result.stdout.strip().split("token:")[-1].strip()
+
+    # Create a volume as that user
+    assert harness.create_volume("concurrent_test", token=token), "Volume create failed"
     
     # Create multiple files concurrently
     processes = []

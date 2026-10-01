@@ -2,6 +2,7 @@
 
 #include "adapters/opensslcrypto/OpenSslCrypto.hpp"
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -77,7 +78,14 @@ std::string LocalStorage::put(const std::string& vol, const uint8_t* data,
     std::string path = objectPath(vol, hash);
     if (exists(vol, hash)) return hash;  // dedup
     ensureDirs(vol, hash);
-    std::string tmp = path + ".tmp." + std::to_string(::getpid());
+    // The tmp name must be unique per call: the FUSE daemon and the
+    // server are multi-threaded, and two concurrent stores of the same
+    // content would otherwise clobber each other's tmp file (the loser's
+    // rename() then fails). list() skips non-hex names, so the suffix
+    // stays invisible to fsck.
+    static std::atomic<uint64_t> seq{0};
+    std::string tmp = path + ".tmp." + std::to_string(::getpid()) + "." +
+                      std::to_string(seq.fetch_add(1));
     std::FILE* f = std::fopen(tmp.c_str(), "wb");
     if (!f) throw std::runtime_error("cannot write " + tmp);
     if (size > 0) std::fwrite(data, 1, static_cast<size_t>(size), f);

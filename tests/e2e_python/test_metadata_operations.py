@@ -470,6 +470,55 @@ def test_metadata_on_multiple_fields(harness):
 
 
 # ============================================================================
+# Histogram Tests
+# ============================================================================
+
+def test_histogram_operations(harness):
+    """Test histograms over metadata keys (hist / find -H, spec: mfind -H)."""
+    print("\n=== Testing Histograms ===")
+
+    volume = "histograms"
+    harness.create_volume(volume)
+
+    # Upload files with different sizes
+    for i, size in enumerate([100, 2000, 8000]):
+        filepath = os.path.join(harness.temp_dir, f"hist_{i}.bin")
+        with open(filepath, "wb") as f:
+            f.write(b"x" * size)
+        result = harness.put_file(volume, filepath, f"hist_{i}.bin")
+        assert result.returncode == 0
+
+    # `hist size:` (spec key: syntax, auto range): every item lands in a bucket
+    result = harness.run_cli(["--volume", volume, "hist", "size:"], check=False)
+    assert result.returncode == 0, f"hist failed: {result.stderr}"
+    hist = json.loads(result.stdout)
+    assert "buckets" in hist, f"no buckets in histogram: {hist}"
+    total = sum(b.get("count", 0) for b in hist["buckets"])
+    assert total == 3, f"expected 3 bucketed items, got {total}"
+    print(f"  ✓ hist size: bucketed all {total} items")
+
+    # find -H key: prints the same histogram
+    result = harness.run_cli(
+        ["--volume", volume, "find", "-H", "size:"], check=False)
+    assert result.returncode == 0, f"find -H failed: {result.stderr}"
+    hist2 = json.loads(result.stdout)
+    total2 = sum(b.get("count", 0) for b in hist2.get("buckets", []))
+    assert total2 == 3, f"expected 3 bucketed items, got {total2}"
+    print(f"  ✓ find -H size: bucketed all {total2} items")
+
+    # explicit range still works
+    result = harness.run_cli(
+        ["--volume", volume, "hist", "size", "0..10KB", "2"], check=False)
+    assert result.returncode == 0
+    hist3 = json.loads(result.stdout)
+    total3 = sum(b.get("count", 0) for b in hist3["buckets"])
+    assert total3 == 3, f"expected 3 bucketed items, got {total3}"
+    print(f"  ✓ explicit range histogram bucketed all {total3} items")
+
+    return True
+
+
+# ============================================================================
 # Tag Operations Tests
 # ============================================================================
 
@@ -669,6 +718,9 @@ def run_tests():
         # Metadata Management
         ("Metadata Update", test_metadata_update),
         ("Multiple Metadata Fields", test_metadata_on_multiple_fields),
+
+        # Histogram Tests
+        ("Histograms", test_histogram_operations),
         
         # Tag Tests
         ("Tag Operations", test_tag_operations),

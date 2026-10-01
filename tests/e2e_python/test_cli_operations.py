@@ -23,6 +23,7 @@ def get_mfs_cli():
     build_dir = os.path.join(os.path.dirname(__file__), "..", "..", "build")
     cli_paths = [
         os.path.join(build_dir, "mfs"),
+        os.path.join(build_dir, "src", "mfs"),
         os.path.join(build_dir, "src", "adapters", "cli", "mfs"),
         "/usr/local/bin/mfs",
         "/usr/bin/mfs",

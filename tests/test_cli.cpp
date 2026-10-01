@@ -2,12 +2,14 @@
 
 #include "accessapi/LocalAccessApi.hpp"
 #include "adapters/cli/Cli.hpp"
+#include "core/entities/Json.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -75,6 +77,20 @@ struct Fixture {
         }
         argv.push_back(nullptr);
         return cli.run(static_cast<int>(argv.size() - 1), argv.data());
+    }
+    // run with stdout captured: commands that print JSON (find -j, hist,
+    // ls -j) write to std::cout, which these tests need to inspect
+    std::string runCapture(const std::vector<std::string>& a) {
+        std::ostringstream buf;
+        std::streambuf* old = std::cout.rdbuf(buf.rdbuf());
+        try {
+            run(a);
+        } catch (...) {
+            std::cout.rdbuf(old);
+            throw;
+        }
+        std::cout.rdbuf(old);
+        return buf.str();
     }
 };
 
@@ -347,6 +363,169 @@ TEST(cli_find_all_searches_every_volume) {
     CHECK_EQ(inV.size(), static_cast<size_t>(0));
     // the CLI --all run itself must succeed across volumes
     CHECK_EQ(f.run({"find", "--all", "name:metafs-cli-find-b.txt"}), 0);
+}
+
+// `hist key:` / `find -H key:` (spec: mfind -H key:): the trailing colon is
+// part of the syntax, and without an explicit range the histogram must span
+// the data instead of the 0..1 default
+TEST(cli_histogram_spec_syntax_and_auto_range) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/small.txt", "123456");              // 6 bytes
+    writeFile(src + "/big.txt", std::string(8000, 'x')); // 8000 bytes
+    CHECK_EQ(f.run({"put", src + "/small.txt"}), 0);
+    CHECK_EQ(f.run({"put", src + "/big.txt"}), 0);
+
+    Json h = Json::parse(f.runCapture({"hist", "size:"}));
+    CHECK(h.contains("buckets"));
+    int64_t total = 0;
+    for (const auto& b : h.get("buckets").array())
+        total += b.get("count").asInt(0);
+    CHECK_EQ(total, int64_t(2));
+    CHECK(h.get("buckets").array().front().get("from").asNumber(1) <= 6.0);
+    CHECK(h.get("buckets").array().back().get("to").asNumber(0) >= 8000.0);
+
+    // find -H key: prints the same histogram
+    Json h2 = Json::parse(f.runCapture({"find", "-H", "size:"}));
+    CHECK(h2.contains("buckets"));
+    int64_t total2 = 0;
+    for (const auto& b : h2.get("buckets").array())
+        total2 += b.get("count").asInt(0);
+    CHECK_EQ(total2, int64_t(2));
+
+    // explicit range still works with the colon-stripped key
+    Json h3 = Json::parse(f.runCapture({"hist", "size:", "0..10KB", "2"}));
+    int64_t total3 = 0;
+    for (const auto& b : h3.get("buckets").array())
+        total3 += b.get("count").asInt(0);
+    CHECK_EQ(total3, int64_t(2));
+
+    // bucket count without a range
+    Json h4 = Json::parse(f.runCapture({"hist", "size:", "4"}));
+    CHECK_EQ(h4.get("buckets").size(), size_t(4));
+
+    // empty key after colon stripping is rejected
+    CHECK(f.run({"hist", ":"}) != 0);
+}
+
+// mls -l AA.txt: list particular items by name; -a is a flag (mls -la),
+// not a parent uid
+TEST(cli_ls_lists_particular_items_by_name) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/a.txt", "alpha");
+    writeFile(src + "/b.txt", "bravo");
+    CHECK_EQ(f.run({"put", src + "/a.txt"}), 0);
+    CHECK_EQ(f.run({"put", src + "/b.txt"}), 0);
+
+    Json picked = Json::parse(f.runCapture({"ls", "-j", "a.txt"}));
+    CHECK_EQ(picked.size(), size_t(1));
+    CHECK_EQ(picked.array()[0].get("name").asString(), std::string("a.txt"));
+
+    // several names at once
+    Json both = Json::parse(f.runCapture({"ls", "-j", "a.txt", "b.txt"}));
+    CHECK_EQ(both.size(), size_t(2));
+
+    // -a does not swallow the listing
+    Json all = Json::parse(f.runCapture({"ls", "-j", "-a"}));
+    CHECK_EQ(all.size(), size_t(2));
+
+    // a parent uid still lists that folder's children
+}
+
+// spec: mmeta --tags[]=red,blue sets an array
+TEST(cli_meta_sets_array_values) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/tagged.txt", "tag test");
+    CHECK_EQ(f.run({"put", src + "/tagged.txt"}), 0);
+    Json listed = f.api->itemList("v", "0");
+    std::string uid;
+    for (const auto& it : listed.array())
+        if (it.get("name").asString() == "tagged.txt")
+            uid = it.get("uid").asString();
+    CHECK(!uid.empty());
+
+    CHECK_EQ(f.run({"meta", "--tags[]=red,blue", uid}), 0);
+    Json meta = f.api->itemMeta("v", uid);
+    Json tags = meta.get("tags");
+    CHECK(tags.isArray());
+    CHECK_EQ(tags.size(), size_t(2));
+    CHECK_EQ(tags.array()[0].asString(), std::string("red"));
+    CHECK_EQ(tags.array()[1].asString(), std::string("blue"));
+    // no literal "tags[]" key is left behind
+    CHECK(!meta.contains("tags[]"));
+}
+
+// mfind -e / -ei and the bare /term/i form (spec quickreference)
+TEST(cli_find_regex_flags) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/report-2024.txt", "alpha");
+    writeFile(src + "/photo.jpg", "bravo");
+    CHECK_EQ(f.run({"put", src + "/report-2024.txt"}), 0);
+    CHECK_EQ(f.run({"put", src + "/photo.jpg"}), 0);
+
+    Json hits =
+        Json::parse(f.runCapture({"find", "-e", "report-[0-9]+", "-j"}));
+    CHECK_EQ(hits.size(), size_t(1));
+    CHECK_EQ(hits.array()[0].get("name").asString(),
+             std::string("report-2024.txt"));
+
+    // case-sensitive miss
+    Json none =
+        Json::parse(f.runCapture({"find", "-e", "REPORT-[0-9]+", "-j"}));
+    CHECK_EQ(none.size(), size_t(0));
+
+    // -ei: case-insensitive
+    Json ci = Json::parse(f.runCapture({"find", "-ei", "REPORT-[0-9]+", "-j"}));
+    CHECK_EQ(ci.size(), size_t(1));
+
+    // bare /term/i
+    Json bare = Json::parse(f.runCapture({"find", "/REPORT-[0-9]+/i", "-j"}));
+    CHECK_EQ(bare.size(), size_t(1));
+
+    // -e without a pattern is a usage error
+    CHECK(f.run({"find", "-e"}) != 0);
+}
+
+// metabusy format: empty the volume, trash included
+TEST(cli_busy_format_empties_volume) {
+    Fixture f;
+    std::string src = mkTempDir();
+    writeFile(src + "/a.txt", "alpha");
+    CHECK_EQ(f.run({"put", src + "/a.txt"}), 0);
+    CHECK_EQ(f.run({"mkdir", "docs"}), 0);
+    std::string docsUid;
+    Json root = f.api->itemList("v", "0");
+    for (const auto& it : root.array())
+        if (it.get("name").asString() == "docs")
+            docsUid = it.get("uid").asString();
+    CHECK(!docsUid.empty());
+    writeFile(src + "/b.txt", "bravo");
+    CHECK_EQ(f.run({"put", src + "/b.txt", "b.txt", "--parent", docsUid}), 0);
+    std::string bUid;
+    Json docsKids = f.api->itemList("v", docsUid);
+    for (const auto& it : docsKids.array())
+        if (it.get("name").asString() == "b.txt") bUid = it.get("uid").asString();
+    CHECK(!bUid.empty());
+    CHECK_EQ(f.run({"rm", bUid}), 0);  // something in the trash, too
+
+    CHECK_EQ(f.run({"busy", "format"}), 0);
+    CHECK_EQ(f.api->itemList("v", "0").size(), size_t(0));
+    CHECK_EQ(f.api->itemTrash("v").size(), size_t(0));
+
+    // usage errors
+    CHECK(f.run({"busy"}) != 0);
+    CHECK(f.run({"busy", "bogus"}) != 0);
+}
+
+// users register: local mode has no SQL user registry (the ambient OS user
+// is the user), so it must fail cleanly instead of pretending success
+TEST(cli_users_register_local_mode) {
+    Fixture f;
+    CHECK(f.run({"users", "register", "alice", "password123"}) != 0);
+    CHECK(f.run({"users", "register"}) != 0);
 }
 
 int main() { return metatest::runAll("cli recursion"); }

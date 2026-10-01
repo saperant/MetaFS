@@ -42,10 +42,10 @@ The tests are based on user stories documented in `user_stories.md`. Each test c
 5. **Metadata Operations** (`test_metadata_operations.py`):
    - JPEG images: metadata, MQL queries, custom fields
    - MP3 audio: metadata, duration queries, smart values
-   - PDF books: metadata, full-text search, categorical queries
+   - PDF books: metadata, categorical queries
    - Cross-type: mixed file types, type-based queries
    - Metadata management: update, remove, tags
-   - Histograms: size distributions, range queries
+   - Histograms: size distributions (`hist key:`, `find -H`, ranges)
 
 6. **Bug Regression Tests**:
    - Tests for specific bugs that have been fixed

@@ -39,7 +39,20 @@ int main(int argc, char** argv) {
             std::string host = remote.substr(0, colon);
             uint16_t port = static_cast<uint16_t>(
                 std::stoul(remote.substr(colon + 1)));
-            api = std::make_shared<metafs::RemoteAccessApi>(host, port);
+            auto remoteApi = std::make_shared<metafs::RemoteAccessApi>(host, port);
+            // the session token from `mfs login` (or --token) authenticates
+            // every RPC call (security plan: network mode is authenticated)
+            std::string token;
+            for (int i = 1; i < argc; ++i) {
+                std::string a = argv[i];
+                if (a == "--token" && i + 1 < argc) {
+                    token = argv[++i];
+                } else if (a.rfind("--token=", 0) == 0) {
+                    token = a.substr(std::string("--token=").size());
+                }
+            }
+            if (!token.empty()) remoteApi->setToken(token);
+            api = remoteApi;
         } else {
             const char* root = std::getenv("METAFS_ROOT");
             const char* db = std::getenv("METAFS_DB");

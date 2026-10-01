@@ -27,6 +27,14 @@ int fuse_getattr(const char* path, struct stat* st, struct fuse_file_info*) {
         st->st_nlink = 2;
         return 0;
     }
+    // created but not yet written: an empty regular file
+    std::lock_guard<std::recursive_mutex> lock(a->mtx);
+    if (a->pendingFiles_.count(path) > 0) {
+        std::memset(st, 0, sizeof(*st));
+        st->st_mode = S_IFREG | 0644;
+        st->st_nlink = 1;
+        return 0;
+    }
     try {
         Json meta = a->metaForPath(path);
         if (!meta.isObject() || meta.size() == 0) return -ENOENT;
@@ -52,19 +60,37 @@ int fuse_readdir(const char* path, void* buf, fuse_fill_dir_t filler,
     auto* a = g_adapter;
     filler(buf, ".", nullptr, 0, FUSE_FILL_DIR_PLUS);
     filler(buf, "..", nullptr, 0, FUSE_FILL_DIR_PLUS);
+    std::string dirPath = path;
+    std::lock_guard<std::recursive_mutex> lock(a->mtx);
     try {
         std::string parentUid = a->uidForPath(path);
         Json items = a->api->itemList(a->volume, parentUid);
         for (const auto& item : items.array())
-            filler(buf, item.get("name").asString().c_str(), nullptr, 0, FUSE_FILL_DIR_PLUS);
-        return 0;
+            filler(buf, item.get("name").asString().c_str(), nullptr, 0,
+                   FUSE_FILL_DIR_PLUS);
     } catch (const Error& e) {
-        return e.posixCode();
+        if (dirPath != "/") return e.posixCode();
     }
+    // newly created files that are not materialized yet
+    for (const auto& pend : a->pendingFiles_) {
+        auto pos = pend.rfind('/');
+        if (pos == std::string::npos) continue;
+        std::string dir = pos == 0 ? "/" : pend.substr(0, pos);
+        if (dir == dirPath)
+            filler(buf, pend.substr(pos + 1).c_str(), nullptr, 0,
+                   FUSE_FILL_DIR_PLUS);
+    }
+    return 0;
 }
 
-int fuse_mknod(const char* path, mode_t, dev_t) {
-    return g_adapter->createFile(path, 0644) == 0 ? 0 : -EIO;
+int fuse_mknod(const char* path, mode_t mode, dev_t) {
+    return g_adapter->createFile(path, mode);
+}
+
+// O_CREAT opens come here instead of mknod+open (libfuse: create replaces
+// mknod+open when implemented); the item is materialized on release
+int fuse_create(const char* path, mode_t mode, struct fuse_file_info*) {
+    return g_adapter->createFile(path, mode);
 }
 
 int fuse_mkdir(const char* path, mode_t mode) {
@@ -81,15 +107,18 @@ int fuse_rmdir(const char* path) {
 }
 
 int fuse_open(const char* path, struct fuse_file_info* fi) {
+    std::lock_guard<std::recursive_mutex> lock(g_adapter->mtx);
     try {
         // Check if file exists
         Json meta = g_adapter->metaForPath(path);
         (void)meta;
         return 0;
     } catch (const Error& e) {
-        // If file doesn't exist and O_CREAT is set, just return success
-        // The file will be created in fuse_release when data is written
-        if (e.code() == Errc::NoEntry && (fi->flags & O_CREAT)) {
+        // A file created but not yet written exists as a pending path:
+        // its item is created on release, when the data is flushed
+        if (e.code() == Errc::NoEntry &&
+            (g_adapter->pendingFiles_.count(path) > 0 ||
+             (fi->flags & O_CREAT))) {
             return 0;
         }
         return e.posixCode();
@@ -114,35 +143,55 @@ int fuse_truncate(const char* path, off_t size, struct fuse_file_info*) {
 
 int fuse_release(const char* path, struct fuse_file_info*) {
     auto* a = g_adapter;
+    std::string p = path;
+    auto pos = p.rfind('/');
+    // basename: "/a" and "a" both name "a" (a leading slash must not end
+    // up in the item name — it breaks lookups and readdir)
+    std::string name =
+        pos == std::string::npos ? p : p.substr(pos + 1);
+    std::string dirPath =
+        (pos == std::string::npos || pos == 0) ? "/" : p.substr(0, pos);
+    auto parentOf = [a](const std::string& dp) -> std::string {
+        return (dp == "/" || dp.empty()) ? "0" : a->uidForPath(dp);
+    };
+    std::lock_guard<std::recursive_mutex> lock(a->mtx);
     try {
-        // First try to find buffer by uid
-        std::string uid = a->uidForPath(path);
-        auto it = a->writeBuffers_.find(uid);
+        // write buffers are keyed by path (new file) or by uid (rewrite)
+        auto it = a->writeBuffers_.find(p);
+        bool byPath = it != a->writeBuffers_.end();
+        if (!byPath) {
+            std::string uid;
+            try {
+                uid = a->uidForPath(path);
+            } catch (const Error&) {
+            }
+            if (!uid.empty()) it = a->writeBuffers_.find(uid);
+        }
+        bool stored = false;
         if (it != a->writeBuffers_.end()) {
-            Json meta = a->metaForPath(path);
-            std::string name = meta.get("name").asString();
-            std::string parent = meta.get("parent").asString("0");
+            std::string parent = parentOf(dirPath);
+            if (!byPath) {
+                // rewrite of a materialized item: keep its name/parent
+                Json meta = a->metaForPath(path);
+                name = meta.get("name").asString();
+                parent = meta.get("parent").asString("0");
+            }
             a->api->itemPutData(a->volume, name, parent, it->second.data(),
                                 it->second.size());
             a->writeBuffers_.erase(it);
-            return 0;
+            stored = true;
+        } else if (a->pendingFiles_.erase(p) > 0) {
+            // no data was written: materialize the mknod'ed file (touch)
+            a->api->itemPutData(a->volume, name, parentOf(dirPath), "", 0);
+            stored = true;
         }
-        // If not found by uid, try to find by path (new file)
-        it = a->writeBuffers_.find(std::string(path));
-        if (it != a->writeBuffers_.end()) {
-            // Extract name and parent from path
-            // Duplicate the logic from private methods
-            std::string p = path;
-            auto pos = p.rfind('/');
-            std::string name = (pos == std::string::npos || pos == 0) ? p : p.substr(pos + 1);
-            std::string dirPath = (pos == std::string::npos || pos == 0) ? "/" : p.substr(0, pos);
-            std::string parent = (dirPath == "/" || dirPath.empty()) ? "0" : a->uidForPath(dirPath);
-            a->api->itemPutData(a->volume, name, parent, it->second.data(),
-                                it->second.size());
-            a->writeBuffers_.erase(it);
-            return 0;
+        if (stored) {
+            // the item exists now: not pending anymore, and the put may
+            // have replaced the live revision, making the cached
+            // path -> uid mapping stale
+            a->pendingFiles_.erase(p);
+            a->dropPathCache(p);
         }
-        // No data was written
         return 0;
     } catch (const Error& e) {
         return e.posixCode();
@@ -190,6 +239,7 @@ std::string FuseAdapter::parentUidFor(const std::string& parentPath) {
 
 std::string FuseAdapter::uidForPath(const std::string& path) {
     if (path == "/" || path.empty()) return "0";
+    std::lock_guard<std::recursive_mutex> lock(mtx);
     auto cached = pathCache_.find(path);
     if (cached != pathCache_.end()) return cached->second;
     Json meta = metaForPath(path);
@@ -215,14 +265,19 @@ Json FuseAdapter::metaForPath(const std::string& path) {
 }
 
 int FuseAdapter::createFile(const std::string& path, mode_t) {
-    std::string name = basename(path);
-    std::string parent = parentUidFor(dirname(path));
+    // Deferred creation: the item is materialized on release, together
+    // with the written data (or empty for a plain touch). Creating it
+    // here would leave an empty placeholder revision in the trash once
+    // the real content is stored.
+    std::lock_guard<std::recursive_mutex> lock(mtx);
     try {
-        api->itemPutData(volume, name, parent, "", 0);
-        return 0;
+        metaForPath(path);  // already exists
+        return -EEXIST;
     } catch (const Error& e) {
-        return e.posixCode();
+        if (e.code() != Errc::NoEntry) return e.posixCode();
     }
+    pendingFiles_.insert(path);
+    return 0;
 }
 
 int FuseAdapter::createDir(const std::string& path, mode_t) {
@@ -260,6 +315,7 @@ int FuseAdapter::readFile(const std::string& path, char* buf, size_t size,
 
 int FuseAdapter::writeFile(const std::string& path, const char* buf,
                            size_t size, off_t off) {
+    std::lock_guard<std::recursive_mutex> lock(mtx);
     try {
         std::string uid = uidForPath(path);
         std::string& buffer = writeBuffers_[uid];
@@ -286,10 +342,22 @@ int FuseAdapter::writeFile(const std::string& path, const char* buf,
 }
 
 int FuseAdapter::removeFile(const std::string& path) {
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    // created but never written: nothing to trash
+    if (pendingFiles_.erase(path) > 0) {
+        writeBuffers_.erase(path);
+        return 0;
+    }
     try {
+        // resolve fresh: a revision replace (release) may have made the
+        // cached path -> uid mapping stale
+        dropPathCache(path);
         std::string uid = uidForPath(path);
         api->itemRm(volume, uid);
-        pathCache_.erase(path);
+        dropPathCache(path);
+        // nothing may resurrect the item after unlink
+        writeBuffers_.erase(uid);
+        writeBuffers_.erase(path);
         return 0;
     } catch (const Error& e) {
         return e.posixCode();
@@ -297,10 +365,14 @@ int FuseAdapter::removeFile(const std::string& path) {
 }
 
 int FuseAdapter::removeDir(const std::string& path) {
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    std::string prefix = path + "/";
+    for (const auto& pend : pendingFiles_)
+        if (pend.rfind(prefix, 0) == 0) return -ENOTEMPTY;
     try {
         std::string uid = uidForPath(path);
         api->itemRm(volume, uid);
-        pathCache_.erase(path);
+        dropPathCache(path);
         return 0;
     } catch (const Error& e) {
         return e.posixCode();
@@ -308,7 +380,22 @@ int FuseAdapter::removeDir(const std::string& path) {
 }
 
 int FuseAdapter::renameItem(const std::string& from, const std::string& to) {
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    // created but never written: just move the pending path
+    if (pendingFiles_.count(from) > 0) {
+        pendingFiles_.erase(from);
+        pendingFiles_.insert(to);
+        auto buf = writeBuffers_.find(from);
+        if (buf != writeBuffers_.end()) {
+            writeBuffers_[to] = buf->second;
+            writeBuffers_.erase(buf);
+        }
+        return 0;
+    }
     try {
+        // resolve the source fresh: a revision replace (release) may have
+        // invalidated the cached mapping
+        dropPathCache(from);
         std::string uid = uidForPath(from);
         std::string newName = basename(to);
         std::string newParent = parentUidFor(dirname(to));
@@ -317,10 +404,24 @@ int FuseAdapter::renameItem(const std::string& from, const std::string& to) {
             api->itemMove(volume, uid, newParent);
         }
         api->itemRename(volume, uid, newName);
-        pathCache_.erase(from);
+        // the old path is gone, and a moved folder takes its cached
+        // children with it
+        dropPathCache(from);
         return 0;
     } catch (const Error& e) {
         return e.posixCode();
+    }
+}
+
+void FuseAdapter::dropPathCache(const std::string& path) {
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    pathCache_.erase(path);
+    std::string prefix = path + "/";
+    for (auto it = pathCache_.begin(); it != pathCache_.end();) {
+        if (it->first.rfind(prefix, 0) == 0)
+            it = pathCache_.erase(it);
+        else
+            ++it;
     }
 }
 
@@ -336,6 +437,7 @@ int FuseAdapter::run(int argc, char* argv[]) {
     ops.getattr = fuse_getattr;
     ops.readdir = fuse_readdir;
     ops.mknod = fuse_mknod;
+    ops.create = fuse_create;
     ops.mkdir = fuse_mkdir;
     ops.unlink = fuse_unlink;
     ops.rmdir = fuse_rmdir;

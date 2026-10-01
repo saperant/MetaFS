@@ -976,7 +976,10 @@ int WebServer::handle(const std::string& method, const std::string& path,
         if (segs.size() == 2 && segs[1] == "gallery") {
             if (method == "GET") return routeGallery(segs[0], cleanQuery, out);
         }
-        if (segs.size() == 1 && cleanPath.back() == '/') {
+        // /{volume}/ and /{volume} both list the datasets (upstream
+        // quickreference uses /{volume}/, browsers/tools often drop the
+        // trailing slash)
+        if (segs.size() == 1) {
             return routeDatasets(segs[0], out);
         }
         Json notFound = Json::makeObject();

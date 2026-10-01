@@ -3,6 +3,8 @@
 #include "accessapi/IAccessApi.hpp"
 
 #include <map>
+#include <mutex>
+#include <set>
 #include <string>
 
 namespace metafs {
@@ -33,6 +35,9 @@ public:
     int renameItem(const std::string& from, const std::string& to);
     int setattr(const std::string& path, const struct timespec tv[2]);
     void fillDir(void* buf, void (*fill)(void*, const char*, void*, off_t));
+    // Drop the cached path -> uid mapping for path, and for everything
+    // cached below it when path is a folder that moved.
+    void dropPathCache(const std::string& path);
 
 private:
     std::string dirname(const std::string& path);
@@ -44,6 +49,16 @@ private:
 public:
     // uid -> open buffer for writes (simplified write model: full rewrite)
     std::map<std::string, std::string> writeBuffers_;
+    // Files created with mknod but not yet materialized as items: the
+    // item is created on release (with the written data, or empty for a
+    // plain touch), so a first write does not leave an empty placeholder
+    // revision behind in the trash.
+    std::set<std::string> pendingFiles_;
+    // libfuse serves requests from several worker threads: all mutable
+    // adapter state below is guarded by this mutex. It is recursive
+    // because the path helpers nest (uidForPath -> metaForPath ->
+    // parentUidFor -> uidForPath).
+    std::recursive_mutex mtx;
 
 private:
 };
