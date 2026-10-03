@@ -554,6 +554,63 @@ def test_tag_operations(harness):
     return True
 
 
+def test_tag_removal_and_clear(harness):
+    """Regression: `mfs tag -tag` must actually remove the tag.
+
+    The patch omitted the tags key when the result was empty, and
+    itemMetaSet merges — so removing the LAST tag (or clearing with
+    `=`) silently kept it. Hierarchical tags (with '/') were the
+    visible case.
+    """
+    print("\n=== Testing Tag Removal and Clear ===")
+
+    volume = "tag_remove_test"
+    harness.create_volume(volume)
+
+    test_file = os.path.join(harness.temp_dir, "removeme.txt")
+    with open(test_file, "w") as f:
+        f.write("removal test")
+    result = harness.put_file(volume, test_file, "removeme.txt")
+    assert result.returncode == 0
+    uid = result.stdout.split("uid=")[1].split()[0]
+
+    def tags_of():
+        meta = json.loads(harness.get_item_meta(volume, uid).stdout)
+        return meta.get("tags", [])
+
+    # hierarchical tag: add, remove -> tags key must be gone entirely
+    harness.add_tag(volume, uid, "projekti/X")
+    assert "projekti/X" in tags_of()
+    harness.run_cli(["--volume", volume, "tag", "-projekti/X", uid])
+    assert "projekti/X" not in tags_of(), \
+        f"tag not removed: {tags_of()}"
+    assert "tags" not in json.loads(
+        harness.get_item_meta(volume, uid).stdout), \
+        "empty tags key must be removed"
+    print("  ✓ hierarchical tag removed")
+
+    # remove one of two leaves the other
+    harness.add_tag(volume, uid, "keep")
+    harness.add_tag(volume, uid, "drop")
+    harness.run_cli(["--volume", volume, "tag", "-drop", uid])
+    assert tags_of() == ["keep"], f"expected [keep], got {tags_of()}"
+    print("  ✓ one of two removed")
+
+    # `=` clears all tags (spec 3.2.3)
+    harness.run_cli(["--volume", volume, "tag", "=", uid])
+    assert "tags" not in json.loads(
+        harness.get_item_meta(volume, uid).stdout), "clear-all failed"
+    print("  ✓ clear-all (=) works")
+
+    # list form: `mfs tag <item>`
+    harness.add_tag(volume, uid, "visible")
+    result = harness.run_cli(["--volume", volume, "tag", uid])
+    assert "visible" in result.stdout, f"list form: {result.stdout!r}"
+    print("  ✓ list form works")
+
+    return True
+
+
 # ============================================================================
 # Parent Folder Operations Tests
 # ============================================================================
@@ -724,6 +781,7 @@ def run_tests():
         
         # Tag Tests
         ("Tag Operations", test_tag_operations),
+        ("Tag Removal and Clear", test_tag_removal_and_clear),
         
         # Parent Folder Tests
         ("Parent Flag with put", test_parent_folder_with_put),

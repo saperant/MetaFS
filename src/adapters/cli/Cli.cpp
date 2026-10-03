@@ -835,7 +835,14 @@ int Cli::cmdTag(int argc, char** argv) {
         return 1;
     }
     std::string op = args[0];
-    std::string uid = args.size() > 1 ? args[1] : "";
+    std::string uid;
+    if (args.size() > 1) {
+        uid = args[1];
+    } else if (op.empty() || (op[0] != '+' && op[0] != '-' && op[0] != '=')) {
+        // `mfs tag <item>`: list the tags (spec 3.2.3: mtag <uid>)
+        uid = op;
+        op.clear();
+    }
     if (uid.empty()) {
         std::cerr << "tag <op> <uid>\n";
         return 1;
@@ -867,8 +874,12 @@ int Cli::cmdTag(int argc, char** argv) {
         Json patch = Json::makeObject();
         Json arr = Json::makeArray();
         for (const auto& t : current) arr.push(t);
-        if (arr.size() > 0) patch.set("tags", arr);
-        Json updated = api_->itemMetaSet(volume_, uid, patch, {}, 0);
+        std::vector<std::string> removeKeys;
+        if (arr.size() > 0)
+            patch.set("tags", arr);
+        else
+            removeKeys.push_back("tags");  // `mtag -tag` / `mtag =`
+        Json updated = api_->itemMetaSet(volume_, uid, patch, removeKeys, 0);
         std::cout << "tags:";
         Json newTags = updated.get("tags");
         if (newTags.isArray())
