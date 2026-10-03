@@ -135,7 +135,8 @@ std::vector<uint8_t> exifJpegBytes(int width, int height, int orientation,
     // IFD0 at offset 8: 2 entries (Orientation, ExifIFD pointer)
     put16(2);
     // entry 1: Orientation (0x0112), SHORT, 1, value inline
-    put16(0x0112); put16(3); put32(1); put32(static_cast<uint32_t>(orientation));
+    // a SHORT value is left-justified in the 4-byte value field
+    put16(0x0112); put16(3); put32(1); put16(orientation); put16(0);
     // entry 2: ExifIFD (0x8769), LONG, 1, offset = 38 (after next-IFD ptr)
     put16(0x8769); put16(4); put32(1); put32(38);
     put32(0);
@@ -162,6 +163,96 @@ std::vector<uint8_t> exifJpegBytes(int width, int height, int orientation,
     d.push_back(static_cast<uint8_t>(height & 0xFF));
     d.push_back(static_cast<uint8_t>((width >> 8) & 0xFF));
     d.push_back(static_cast<uint8_t>(width & 0xFF));
+    d.push_back(0x01);
+    d.push_back(0x01); d.push_back(0x11); d.push_back(0x00);
+    d.push_back(0xFF); d.push_back(0xD9);
+    return d;
+}
+
+// A JPEG with full EXIF: IFD0 (Make/Model/Software/Orientation, Exif
+// and GPS IFD pointers), Exif IFD (ISO/ExposureTime/FNumber/
+// FocalLength/DateTimeOriginal), GPS IFD (Vienna coordinates with
+// altitude). All offsets are TIFF-relative, little-endian.
+std::vector<uint8_t> fullExifJpegBytes() {
+    std::vector<uint8_t> exif{'E', 'x', 'i', 'f', 0, 0};
+    auto put16 = [&](uint16_t v) {
+        exif.push_back(static_cast<uint8_t>(v & 0xFF));
+        exif.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    };
+    auto put32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i)
+            exif.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFF));
+    };
+    auto entry = [&](uint16_t tag, uint16_t type, uint32_t cnt,
+                     uint32_t val) {
+        put16(tag);
+        put16(type);
+        put32(cnt);
+        put32(val);
+    };
+    auto ascii = [&](const std::string& s) {
+        for (char c : s) exif.push_back(static_cast<uint8_t>(c));
+        exif.push_back(0);
+    };
+    auto rational = [&](uint32_t num, uint32_t den) {
+        put32(num);
+        put32(den);
+    };
+    put16(0x4949);
+    put16(0x002A);
+    put32(8);
+    // IFD0 at 8: 6 entries + next-IFD (0)
+    put16(6);
+    entry(0x010F, 2, 8, 86);     // Make -> "TestCam\0" at 86
+    entry(0x0110, 2, 8, 94);     // Model -> "Model X\0" at 94
+    entry(0x0131, 2, 5, 102);    // Software -> "v1.0\0" at 102
+    entry(0x0112, 3, 1, 1);      // Orientation = 1 (inline)
+    entry(0x8769, 4, 1, 108);    // Exif IFD at 108
+    entry(0x8825, 4, 1, 218);    // GPS IFD at 218
+    put32(0);
+    ascii("TestCam");    // 86..94
+    ascii("Model X");    // 94..102
+    ascii("v1.0");       // 102..107
+    exif.push_back(0);   // pad to 108
+    // Exif IFD at 108: 5 entries + next
+    put16(5);
+    entry(0x8827, 3, 1, 200);    // ISO = 200 (inline)
+    entry(0x829A, 5, 1, 174);    // ExposureTime at 174 (1/250 s)
+    entry(0x829D, 5, 1, 182);    // FNumber at 182 (f/2.8)
+    entry(0x920A, 5, 1, 190);    // FocalLength at 190 (50 mm)
+    entry(0x9003, 2, 20, 198);   // DateTimeOriginal at 198
+    put32(0);
+    rational(1, 250);    // 174
+    rational(28, 10);   // 182
+    rational(50, 1);     // 190
+    std::string dt = "2021:05:01 10:00:00";
+    dt.resize(20, '\0');
+    for (char c : dt) exif.push_back(static_cast<uint8_t>(c));  // 198..218
+    // GPS IFD at 218: 6 entries + next
+    put16(6);
+    entry(0x0001, 2, 2, 'N');    // GPSLatitudeRef (inline)
+    entry(0x0002, 5, 3, 296);    // GPSLatitude at 296
+    entry(0x0003, 2, 2, 'E');   // GPSLongitudeRef (inline)
+    entry(0x0004, 5, 3, 320);    // GPSLongitude at 320
+    entry(0x0005, 1, 1, 0);     // GPSAltitudeRef = above sea (inline)
+    entry(0x0006, 5, 1, 344);    // GPSAltitude at 344
+    put32(0);
+    rational(48, 1); rational(12, 1); rational(294, 10);  // 48 12' 29.4"
+    rational(16, 1); rational(22, 1); rational(24, 1);   // 16 22' 24"
+    rational(156, 1);                                     // altitude
+    // wrap in a JPEG
+    std::vector<uint8_t> d{0xFF, 0xD8};
+    size_t segLen = exif.size() + 2;
+    d.push_back(0xFF);
+    d.push_back(0xE1);
+    d.push_back(static_cast<uint8_t>((segLen >> 8) & 0xFF));
+    d.push_back(static_cast<uint8_t>(segLen & 0xFF));
+    d.insert(d.end(), exif.begin(), exif.end());
+    d.push_back(0xFF); d.push_back(0xC0);
+    d.push_back(0x00); d.push_back(0x0B);
+    d.push_back(0x08);
+    d.push_back(0x01); d.push_back(0xE0);
+    d.push_back(0x02); d.push_back(0x80);
     d.push_back(0x01);
     d.push_back(0x01); d.push_back(0x11); d.push_back(0x00);
     d.push_back(0xFF); d.push_back(0xD9);
@@ -462,6 +553,37 @@ TEST(image_exif_absent_still_dims) {
     CHECK_EQ(meta.getPath("image.width").asInt(0), int64_t(320));
     CHECK(!meta.getPath("image.orientation").isNumber());
     CHECK(!meta.getPath("image.mtime").isNumber());
+}
+
+TEST(image_exif_make_model_gps_and_location) {
+    Fixture f;
+    std::vector<uint8_t> img = fullExifJpegBytes();
+    Json meta = f.put("photo.jpg", img, "image/jpeg");
+    CHECK_EQ(meta.getPath("image.make").asString(""),
+             std::string("TestCam"));
+    CHECK_EQ(meta.getPath("image.model").asString(""),
+             std::string("Model X"));
+    CHECK_EQ(meta.getPath("image.software").asString(""), std::string("v1.0"));
+    CHECK_EQ(meta.getPath("image.iso").asInt(0), int64_t(200));
+    CHECK(meta.getPath("image.exposure_time").asNumber(0) > 0.00399);
+    CHECK(meta.getPath("image.exposure_time").asNumber(0) < 0.00401);
+    CHECK_EQ(meta.getPath("image.f_number").asNumber(0), 2.8);
+    CHECK_EQ(meta.getPath("image.focal_length").asNumber(0), 50.0);
+    CHECK_EQ(meta.getPath("image.mtime").asInt(0), int64_t(1619863200));
+
+    double lat = meta.getPath("image.gps.latitude").asNumber(-1);
+    CHECK(lat > 48.2081);
+    CHECK(lat < 48.2082);
+    double lon = meta.getPath("image.gps.longitude").asNumber(-1);
+    CHECK(lon > 16.3733);
+    CHECK(lon < 16.3734);
+    CHECK_EQ(meta.getPath("image.gps.altitude").asNumber(0), 156.0);
+
+    // the GPS coordinates lift into location (spec semantics
+    // "Location/GPS"), so photos are findable by place
+    CHECK_EQ(meta.getPath("location.lat").asNumber(-1000), lat);
+    CHECK_EQ(meta.getPath("location.long").asNumber(-1000), lon);
+    CHECK_EQ(meta.getPath("location.elevation").asNumber(0), 156.0);
 }
 
 TEST(extractor_command_plugin) {

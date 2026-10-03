@@ -252,6 +252,127 @@ private:
         }
     }
 
+    // EXIF value types: element size in bytes by field type
+    static size_t exifTypeSize(uint16_t type) {
+        switch (type) {
+            case 1: case 2: case 6: case 7: return 1;  // BYTE ASCII SBYTE UNDEF
+            case 3: case 8: return 2;                  // SHORT SSHORT
+            case 4: case 9: case 11: return 4;        // LONG SLONG FLOAT
+            case 5: case 10: case 12: return 8;      // RATIONAL SRATIONAL DOUBLE
+            default: return 0;
+        }
+    }
+
+    static std::string exifAscii(const uint8_t* v, uint32_t count) {
+        std::string s(reinterpret_cast<const char*>(v), count);
+        while (!s.empty() && s.back() == '\0') s.pop_back();
+        return s;
+    }
+
+    static double exifRational(const uint8_t* p, bool le) {
+        uint32_t num = rd32(p, le);
+        uint32_t den = rd32(p + 4, le);
+        if (den == 0) return 0.0;
+        return static_cast<double>(num) / static_cast<double>(den);
+    }
+
+    static double exifShort(const uint8_t* v, bool le) {
+        return static_cast<double>(rd16(v, le));
+    }
+
+    // degrees/minutes/seconds (three RATIONALs) to decimal degrees
+    static double exifDms(const uint8_t* v, bool le) {
+        return exifRational(v, le) + exifRational(v + 8, le) / 60.0 +
+               exifRational(v + 16, le) / 3600.0;
+    }
+
+    static void exifDateTime(const uint8_t* v, uint32_t count,
+                             Json& patch) {
+        std::string dt(reinterpret_cast<const char*>(v), count);
+        while (!dt.empty() && dt.back() == '\0') dt.pop_back();
+        struct tm tmv {};
+        if (!dt.empty() &&
+            strptime(dt.c_str(), "%Y:%m:%d %H:%M:%S", &tmv) != nullptr) {
+            time_t epoch = ::timegm(&tmv);
+            if (epoch >= 0)
+                patch.set("mtime", static_cast<double>(epoch));
+        }
+    }
+
+    // kind: 0 = IFD0, 1 = Exif IFD, 2 = GPS IFD
+    static void walkIfd(const uint8_t* t, size_t n, bool le, uint32_t off,
+                        int kind, Json& patch, Json& gps) {
+        if (off + 2 > n) return;
+        uint32_t count = rd16(t + off, le);
+        if (off + 2 + count * 12u > n) return;
+        char latRef = 'N', lonRef = 'E';
+        double lat = 0, lon = 0, alt = 0;
+        bool haveLat = false, haveLon = false, haveAlt = false, belowSea = false;
+        for (uint32_t i = 0; i < count && off + 2 + (i + 1) * 12u <= n; ++i) {
+            const uint8_t* e = t + off + 2 + i * 12u;
+            uint16_t tag = static_cast<uint16_t>(rd16(e, le));
+            uint16_t type = static_cast<uint16_t>(rd16(e + 2, le));
+            uint32_t cnt = rd32(e + 4, le);
+            size_t tsz = exifTypeSize(type);
+            if (tsz == 0 || cnt == 0 || cnt > n) continue;
+            size_t total = tsz * cnt;
+            const uint8_t* v = e + 8;
+            if (total > 4) {
+                uint32_t valOff = rd32(e + 8, le);
+                if (valOff + total > n) continue;
+                v = t + valOff;
+            }
+            if (kind == 0) {
+                if (tag == 0x010F && type == 2)
+                    patch.set("make", exifAscii(v, cnt));
+                else if (tag == 0x0110 && type == 2)
+                    patch.set("model", exifAscii(v, cnt));
+                else if (tag == 0x0131 && type == 2)
+                    patch.set("software", exifAscii(v, cnt));
+                else if (tag == 0x0112 && type == 3)
+                    patch.set("orientation", exifShort(v, le));
+                else if (tag == 0x8769 && type == 4)
+                    walkIfd(t, n, le, rd32(e + 8, le), 1, patch, gps);
+                else if (tag == 0x8825 && type == 4)
+                    walkIfd(t, n, le, rd32(e + 8, le), 2, patch, gps);
+            } else if (kind == 1) {
+                if (tag == 0x9003 && type == 2 && cnt <= 20)
+                    exifDateTime(v, cnt, patch);
+                else if (tag == 0x8827 && type == 3)
+                    patch.set("iso", exifShort(v, le));
+                else if (tag == 0x829A && type == 5)
+                    patch.set("exposure_time", exifRational(v, le));
+                else if (tag == 0x829D && type == 5)
+                    patch.set("f_number", exifRational(v, le));
+                else if (tag == 0x920A && type == 5)
+                    patch.set("focal_length", exifRational(v, le));
+                else if (tag == 0xA405 && type == 3)
+                    patch.set("focal_length_35mm", exifShort(v, le));
+            } else {  // GPS IFD
+                if (tag == 0x0001 && type == 2 && cnt >= 1)
+                    latRef = static_cast<char>(v[0]);
+                else if (tag == 0x0002 && type == 5 && cnt == 3) {
+                    lat = exifDms(v, le);
+                    haveLat = true;
+                } else if (tag == 0x0003 && type == 2 && cnt >= 1) {
+                    lonRef = static_cast<char>(v[0]);
+                } else if (tag == 0x0004 && type == 5 && cnt == 3) {
+                    lon = exifDms(v, le);
+                    haveLon = true;
+                } else if (tag == 0x0005 && type == 1 && cnt >= 1) {
+                    belowSea = v[0] != 0;
+                } else if (tag == 0x0006 && type == 5 && cnt == 1) {
+                    alt = exifRational(v, le);
+                    haveAlt = true;
+                }
+            }
+        }
+        if (kind != 2) return;
+        if (haveLat) gps.set("latitude", latRef == 'S' ? -lat : lat);
+        if (haveLon) gps.set("longitude", lonRef == 'W' ? -lon : lon);
+        if (haveAlt) gps.set("altitude", belowSea ? -alt : alt);
+    }
+
     static void parseExif(const uint8_t* t, size_t n, Json& patch) {
         if (n < 8) return;
         bool le;
@@ -262,53 +383,11 @@ private:
         else
             return;
         if (rd16(t + 2, le) != 0x2A) return;
-        uint32_t ifdOff = rd32(t + 4, le);
-        if (ifdOff + 2 > n) return;
-        const uint8_t* ifd = t + ifdOff;
-        uint32_t count = rd16(ifd, le);
-        size_t entryBase = ifdOff + 2;
-        if (entryBase + count * 12u > n) return;
-        for (uint32_t i = 0; i < count; ++i) {
-            const uint8_t* e = t + entryBase + i * 12u;
-            uint16_t tag = static_cast<uint16_t>(rd16(e, le));
-            uint16_t type = static_cast<uint16_t>(rd16(e + 2, le));
-            uint32_t val = rd32(e + 8, le);
-            if (tag == 0x0112 && type == 3 && val >= 1 && val <= 8)
-                patch.set("orientation", static_cast<double>(val));
-            if (tag == 0x8769) {
-                if (val + 2 <= n) {
-                    const uint8_t* exifIfd = t + val;
-                    uint32_t ec = rd16(exifIfd, le);
-                    size_t eb = val + 2;
-                    if (eb + ec * 12u <= n) {
-                        for (uint32_t j = 0; j < ec; ++j) {
-                            const uint8_t* ee = t + eb + j * 12u;
-                            uint16_t t2 = static_cast<uint16_t>(rd16(ee, le));
-                            uint16_t ty2 = static_cast<uint16_t>(rd16(ee + 2, le));
-                            uint32_t cnt2 = rd32(ee + 4, le);
-                            uint32_t off2 = rd32(ee + 8, le);
-                            if (t2 == 0x9003 && ty2 == 2 &&
-                                cnt2 <= 20 && off2 + cnt2 <= n) {
-                                std::string dt(
-                                    reinterpret_cast<const char*>(t + off2),
-                                    cnt2);
-                                while (!dt.empty() && (dt.back() == '\0'))
-                                    dt.pop_back();
-                                struct tm tmv {};
-                                if (!dt.empty() &&
-                                    strptime(dt.c_str(), "%Y:%m:%d %H:%M:%S",
-                                             &tmv) != nullptr) {
-                                    time_t epoch = ::timegm(&tmv);
-                                    if (epoch >= 0)
-                                        patch.set("mtime",
-                                                  static_cast<double>(epoch));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Json gps = Json::makeObject();
+        walkIfd(t, n, le, rd32(t + 4, le), 0, patch, gps);
+        if (gps.contains("latitude") || gps.contains("longitude") ||
+            gps.contains("altitude"))
+            patch.set("gps", gps);
     }
 
     static bool webpDims(const uint8_t* d, size_t n, int64_t& w, int64_t& h) {

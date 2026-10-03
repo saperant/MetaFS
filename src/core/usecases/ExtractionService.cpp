@@ -36,6 +36,24 @@ int ExtractionService::extractItem(const std::string& vol, Item& item) {
             meta.setPath(dotted, kv.second);
         }
     }
+    // EXIF GPS coordinates surface as location.lat/long (spec semantics
+    // "Location/GPS" and quickreference mfind location:): photos found
+    // by place work without manual mmeta. A manually set location is
+    // never clobbered (extractors only fill what is absent).
+    Json img = meta.get("image");
+    if (img.isObject() && !meta.contains("location")) {
+        Json gps = img.get("gps");
+        if (gps.isObject() && gps.contains("latitude") &&
+            gps.contains("longitude")) {
+            Json loc = Json::makeObject();
+            loc.set("lat", gps.get("latitude"));
+            loc.set("long", gps.get("longitude"));
+            if (!gps.get("altitude").isNull())
+                loc.set("elevation", gps.get("altitude"));
+            meta.set("location", loc);
+            changed += 2;
+        }
+    }
     if (changed > 0) {
         meta.set("extracted", true);
         item.setMeta(meta);
