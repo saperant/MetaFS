@@ -19,6 +19,7 @@ std::shared_ptr<Extractor> makeImageExtractor();
 std::shared_ptr<Extractor> makeVideoExtractor();
 std::shared_ptr<Extractor> makeAudioExtractor();
 std::shared_ptr<Extractor> makePdfExtractor();
+std::shared_ptr<Extractor> makeDocExtractor();
 
 std::vector<std::shared_ptr<Extractor>> makeBuiltInExtractors();
 

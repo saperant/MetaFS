@@ -82,6 +82,10 @@ add_library(metafs_extractors
   adapters/extractors/CommandSemanticsProvider.cpp)
 target_include_directories(metafs_extractors PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_extractors PUBLIC metafs_core)
+if(METAFS_HAVE_ZLIB)
+  target_compile_definitions(metafs_extractors PRIVATE METAFS_HAVE_ZLIB)
+  target_link_libraries(metafs_extractors PUBLIC ZLIB::ZLIB)
+endif()
 metafs_warnings(metafs_extractors)
 
 # Thumbnail generator (built-in image handler: PNG/JPEG/GIF decode, PNG

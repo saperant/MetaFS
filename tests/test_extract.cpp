@@ -16,6 +16,10 @@
 #include <sys/stat.h>
 #include <vector>
 
+#ifdef METAFS_HAVE_ZLIB
+#include <zlib.h>
+#endif
+
 using namespace metafs;
 
 namespace {
@@ -212,6 +216,314 @@ std::vector<uint8_t> pngTextBytes(int width, int height) {
     chunk("tEXt", kv("Comment", "ignored keyword"));
     chunk("IEND", "");
     return d;
+}
+
+#ifdef METAFS_HAVE_ZLIB
+// PNG with zTXt (zlib Title) and iTXt (plain Author, compressed
+// Description) chunks.
+std::vector<uint8_t> pngCompressedTextBytes(int width, int height) {
+    std::vector<uint8_t> d{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    auto push = [&](const std::string& s) {
+        for (char c : s) d.push_back(static_cast<uint8_t>(c));
+    };
+    auto chunk = [&](const std::string& type, const std::string& data) {
+        uint32_t len = static_cast<uint32_t>(data.size());
+        d.push_back(static_cast<uint8_t>((len >> 24) & 0xFF));
+        d.push_back(static_cast<uint8_t>((len >> 16) & 0xFF));
+        d.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+        d.push_back(static_cast<uint8_t>(len & 0xFF));
+        push(type);
+        push(data);
+        for (int i = 0; i < 4; ++i) d.push_back(0);  // CRC
+    };
+    std::string ihdr;
+    auto be32 = [&](std::string& out, int v) {
+        for (int i = 3; i >= 0; --i)
+            out.push_back(static_cast<char>((v >> (i * 8)) & 0xFF));
+    };
+    be32(ihdr, width);
+    be32(ihdr, height);
+    ihdr.push_back(8);
+    ihdr.push_back(6);
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    chunk("IHDR", ihdr);
+    auto zlibCompress = [](const std::string& in) {
+        std::string out;
+        out.resize(compressBound(static_cast<uLong>(in.size())));
+        uLongf cap = static_cast<uLongf>(out.size());
+        if (compress2(reinterpret_cast<Bytef*>(&out[0]), &cap,
+                      reinterpret_cast<const Bytef*>(in.data()),
+                      static_cast<uLong>(in.size()), Z_BEST_SPEED) != Z_OK)
+            return std::string();
+        out.resize(cap);
+        return out;
+    };
+    // zTXt: keyword\0 compression_method(0) zlib-stream
+    chunk("zTXt", std::string("Title") + '\0' + '\0' +
+                      zlibCompress("Pool Party"));
+    // iTXt plain: keyword\0 flag(0) method(0) lang\0 translated\0 text
+    chunk("iTXt", std::string("Author") + '\0' + '\0' + '\0' + '\0' + '\0' +
+                      "Jane Doe");
+    // iTXt compressed: flag(1)
+    chunk("iTXt", std::string("Description") + '\0' + '\1' + '\0' + '\0' +
+                      '\0' + zlibCompress("compressed & fine"));
+    chunk("IEND", "");
+    return d;
+}
+
+// Raw DEFLATE stream (zip method 8 payload)
+std::string rawDeflate(const std::string& in) {
+    z_stream zs{};
+    std::string out;
+    if (deflateInit2(&zs, 1, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        return "";
+    zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(in.data()));
+    zs.avail_in = static_cast<uInt>(in.size());
+    std::vector<char> buf(4096);
+    int rc = Z_OK;
+    do {
+        zs.next_out = reinterpret_cast<Bytef*>(buf.data());
+        zs.avail_out = static_cast<uInt>(buf.size());
+        rc = deflate(&zs, Z_FINISH);
+        out.append(buf.data(), buf.size() - zs.avail_out);
+    } while (rc == Z_OK);
+    deflateEnd(&zs);
+    return out;
+}
+
+struct ZipEntry {
+    std::string name;
+    uint16_t method;
+    std::string data;
+    uint32_t crc;
+    uint32_t usize;
+    uint32_t offset;
+};
+
+void zipAdd(std::vector<uint8_t>& out, std::vector<ZipEntry>& entries,
+            const std::string& name, const std::string& content,
+            bool deflate) {
+    ZipEntry e;
+    e.name = name;
+    e.method = deflate ? 8 : 0;
+    e.data = deflate ? rawDeflate(content) : content;
+    e.usize = static_cast<uint32_t>(content.size());
+    e.crc = static_cast<uint32_t>(
+        crc32(0, reinterpret_cast<const Bytef*>(content.data()),
+              static_cast<uInt>(content.size())));
+    e.offset = static_cast<uint32_t>(out.size());
+    entries.push_back(e);
+    auto le16 = [&](uint16_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    };
+    auto le32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i)
+            out.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFF));
+    };
+    out.push_back('P');
+    out.push_back('K');
+    out.push_back(3);
+    out.push_back(4);
+    le16(20);
+    le16(0);
+    le16(e.method);
+    le16(0);
+    le16(0);
+    le32(e.crc);
+    le32(static_cast<uint32_t>(e.data.size()));
+    le32(e.usize);
+    le16(static_cast<uint16_t>(name.size()));
+    le16(0);
+    for (char c : name) out.push_back(static_cast<uint8_t>(c));
+    out.insert(out.end(), e.data.begin(), e.data.end());
+}
+
+void zipFinish(std::vector<uint8_t>& out,
+               const std::vector<ZipEntry>& entries) {
+    auto le16 = [&](uint16_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    };
+    auto le32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i)
+            out.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFF));
+    };
+    size_t cdStart = out.size();
+    for (const auto& e : entries) {
+        out.push_back('P');
+        out.push_back('K');
+        out.push_back(1);
+        out.push_back(2);
+        le16(20);  // version made by
+        le16(20);  // version needed
+        le16(0);   // flags
+        le16(e.method);
+        le16(0);   // mod time
+        le16(0);   // mod date
+        le32(e.crc);
+        le32(static_cast<uint32_t>(e.data.size()));
+        le32(e.usize);
+        le16(static_cast<uint16_t>(e.name.size()));
+        le16(0);
+        le16(0);
+        le16(0);
+        le16(0);
+        le32(0);
+        le32(e.offset);
+        for (char c : e.name) out.push_back(static_cast<uint8_t>(c));
+    }
+    size_t cdSize = out.size() - cdStart;
+    out.push_back('P');
+    out.push_back('K');
+    out.push_back(5);
+    out.push_back(6);
+    le16(0);
+    le16(0);
+    le16(static_cast<uint16_t>(entries.size()));
+    le16(static_cast<uint16_t>(entries.size()));
+    le32(static_cast<uint32_t>(cdSize));
+    le32(static_cast<uint32_t>(cdStart));
+    le16(0);
+}
+
+// A .docx with deflated core properties
+std::vector<uint8_t> docxBytes() {
+    std::string core =
+        "<?xml version=\"1.0\"?>"
+        "<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/"
+        "package/2006/metadata/core-properties\""
+        " xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
+        "<dc:title>Thesis Draft</dc:title>"
+        "<dc:creator>Jane Doe</dc:creator>"
+        "<cp:lastModifiedBy>John Editor</cp:lastModifiedBy>"
+        "<dc:subject>Renovation &amp; planning</dc:subject>"
+        "<cp:keywords>thesis; metafs</cp:keywords>"
+        "<dcterms:created xsi:type=\"dcterms:W3CDTF\">2024-05-01T10:00:00Z"
+        "</dcterms:created>"
+        "<dcterms:modified xsi:type=\"dcterms:W3CDTF\">2024-06-15T12:30:00Z"
+        "</dcterms:modified>"
+        "</cp:coreProperties>";
+    std::vector<uint8_t> out;
+    std::vector<ZipEntry> entries;
+    zipAdd(out, entries, "[Content_Types].xml", "<Types/>", false);
+    zipAdd(out, entries, "docProps/core.xml", core, true);
+    zipFinish(out, entries);
+    return out;
+}
+
+// An .odt with package metadata (meta.xml)
+std::vector<uint8_t> odtBytes() {
+    std::string meta =
+        "<?xml version=\"1.0\"?>"
+        "<office:document-meta xmlns:office=\"urn:oasis:names:tc:"
+        "opendocument:xmlns:office:1.0\">"
+        "<office:meta>"
+        "<dc:title>Party Plan</dc:title>"
+        "<dc:creator>Jane Doe</dc:creator>"
+        "<dc:description>Guests &amp; supplies</dc:description>"
+        "<meta:generator>MetaWriter/1.0</meta:generator>"
+        "<meta:keyword>party</meta:keyword>"
+        "<meta:keyword>summer</meta:keyword>"
+        "<meta:creation-date>2024-05-01T10:00:00</meta:creation-date>"
+        "<dc:date>2024-06-15T12:30:00</dc:date>"
+        "</office:meta>"
+        "</office:document-meta>";
+    std::vector<uint8_t> out;
+    std::vector<ZipEntry> entries;
+    zipAdd(out, entries, "mimetype",
+           "application/vnd.oasis.opendocument.text", false);
+    zipAdd(out, entries, "meta.xml", meta, true);
+    zipFinish(out, entries);
+    return out;
+}
+
+// An .epub: container.xml points at the OPF in a subdirectory
+std::vector<uint8_t> epubBytes() {
+    std::string container =
+        "<?xml version=\"1.0\"?>"
+        "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:"
+        "xmlns:container\">"
+        "<rootfiles><rootfile full-path=\"OEBPS/content.opf\""
+        " media-type=\"application/oebps-package+xml\"/></rootfiles>"
+        "</container>";
+    std::string opf =
+        "<?xml version=\"1.0\"?>"
+        "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\">"
+        "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">"
+        "<dc:title>Summer Tales</dc:title>"
+        "<dc:creator>Janne Kirjoittaja</dc:creator>"
+        "<dc:publisher>North Press</dc:publisher>"
+        "<dc:language>en</dc:language>"
+        "<dc:description>Stories &amp; songs</dc:description>"
+        "<dcterms:modified>2024-06-15T12:30:00Z</dcterms:modified>"
+        "</metadata>"
+        "</package>";
+    std::vector<uint8_t> out;
+    std::vector<ZipEntry> entries;
+    zipAdd(out, entries, "mimetype", "application/epub+zip", false);
+    zipAdd(out, entries, "META-INF/container.xml", container, false);
+    zipAdd(out, entries, "OEBPS/content.opf", opf, true);
+    zipFinish(out, entries);
+    return out;
+}
+#endif  // METAFS_HAVE_ZLIB
+
+// A minimal WebM: EBML header, Segment{Info{TimecodeScale, Duration,
+// DateUTC}, Tracks{TrackEntry{PixelWidth, PixelHeight}}}
+std::vector<uint8_t> webmBytes() {
+    auto sizeVintInto = [](std::vector<uint8_t>& buf, size_t size) {
+        if (size < 128) {
+            buf.push_back(static_cast<uint8_t>(0x80 | size));
+        } else {
+            buf.push_back(static_cast<uint8_t>(0x40 | (size >> 8)));
+            buf.push_back(static_cast<uint8_t>(size & 0xFF));
+        }
+    };
+    auto elemInto = [&](std::vector<uint8_t>& buf,
+                        std::initializer_list<uint8_t> id,
+                        const std::vector<uint8_t>& body) {
+        for (uint8_t b : id) buf.push_back(b);
+        sizeVintInto(buf, body.size());
+        buf.insert(buf.end(), body.begin(), body.end());
+    };
+    auto uintBody = [](uint64_t v, int bytes) {
+        std::vector<uint8_t> body;
+        for (int i = bytes - 1; i >= 0; --i)
+            body.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFF));
+        return body;
+    };
+    // Info body: scale 1e6 ns, duration 10000 scale units (= 10 s as
+    // float 0x461C4000), DateUTC for epoch 1700000000
+    // (= (1700000000 - 978307200) s in ns since 2001-01-01)
+    std::vector<uint8_t> info;
+    elemInto(info, {0x2A, 0xD7, 0xB1}, uintBody(1000000, 3));
+    elemInto(info, {0x44, 0x89}, {0x46, 0x1C, 0x40, 0x00});  // float 10000
+    elemInto(info, {0x44, 0x61},
+             uintBody(static_cast<uint64_t>(1700000000 - 978307200) *
+                          1000000000ull,
+                      8));
+    std::vector<uint8_t> video;  // Video element inside TrackEntry
+    elemInto(video, {0xB0}, uintBody(1280, 2));  // PixelWidth
+    elemInto(video, {0xBA}, uintBody(720, 2));   // PixelHeight
+    std::vector<uint8_t> trackEntry;
+    elemInto(trackEntry, {0xE0}, video);
+    std::vector<uint8_t> tracks;
+    elemInto(tracks, {0xAE}, trackEntry);
+    std::vector<uint8_t> segment;
+    elemInto(segment, {0x15, 0x49, 0xA9, 0x66}, info);     // Info
+    elemInto(segment, {0x16, 0x54, 0xAE, 0x6B}, tracks);    // Tracks
+    std::vector<uint8_t> out;
+    std::vector<uint8_t> doctype;
+    for (char c : std::string("webm"))
+        doctype.push_back(static_cast<uint8_t>(c));
+    std::vector<uint8_t> ebml;
+    elemInto(ebml, {0x42, 0x82}, doctype);  // DocType
+    elemInto(out, {0x1A, 0x45, 0xDF, 0xA3}, ebml);       // EBML header
+    elemInto(out, {0x18, 0x53, 0x80, 0x67}, segment);    // Segment
+    return out;
 }
 
 // A JPEG carrying an XMP APP1 segment with Dublin Core fields.
@@ -763,7 +1075,6 @@ TEST(video_mp4_duration_and_dims) {
     auto ex = extract::makeVideoExtractor();
     CHECK(ex->applies("video/mp4"));
     CHECK(ex->applies("video/quicktime"));
-    CHECK(!ex->applies("video/webm"));
     std::vector<uint8_t> mp4 = mp4Bytes();
     Json patch = ex->extract(mp4.data(), mp4.size(), "video/mp4");
     CHECK_EQ(patch.get("duration").asNumber(0), 10.0);
@@ -781,6 +1092,110 @@ TEST(video_mp4_duration_and_dims) {
     CHECK_EQ(meta.getPath("video.duration").asNumber(0), 10.0);
     CHECK_EQ(meta.getPath("video.width").asNumber(0), 1280.0);
 }
+
+TEST(video_webm_duration_and_dims) {
+    Fixture f;
+    auto ex = extract::makeVideoExtractor();
+    CHECK(ex->applies("video/webm"));
+    CHECK(ex->applies("video/x-matroska"));
+    std::vector<uint8_t> webm = webmBytes();
+    Json patch = ex->extract(webm.data(), webm.size(), "video/webm");
+    CHECK_EQ(patch.get("duration").asNumber(0), 10.0);
+    CHECK_EQ(patch.get("width").asNumber(0), 1280.0);
+    CHECK_EQ(patch.get("height").asNumber(0), 720.0);
+    CHECK_EQ(patch.get("mtime").asNumber(0), 1700000000.0);
+
+    // truncated EBML: empty patch, no throw
+    std::vector<uint8_t> junk{0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02};
+    CHECK_EQ(ex->extract(junk.data(), junk.size(), "video/webm").size(),
+             size_t(0));
+    // not EBML at all
+    std::vector<uint8_t> junk2{0x00, 0x01, 0x02, 0x03, 0x04, 0x05};
+    CHECK_EQ(ex->extract(junk2.data(), junk2.size(), "video/webm").size(),
+             size_t(0));
+
+    // and through the full write path
+    Json meta = f.put("clip.webm", webm, "video/webm");
+    CHECK_EQ(meta.getPath("video.duration").asNumber(0), 10.0);
+    CHECK_EQ(meta.getPath("video.width").asNumber(0), 1280.0);
+}
+
+#ifdef METAFS_HAVE_ZLIB
+TEST(image_png_ztxt_itxt_chunks) {
+    Fixture f;
+    std::vector<uint8_t> img = pngCompressedTextBytes(320, 240);
+    Json meta = f.put("art.png", img, "image/png");
+    CHECK_EQ(meta.getPath("image.width").asInt(0), int64_t(320));
+    CHECK_EQ(meta.getPath("image.title").asString(""),
+             std::string("Pool Party"));
+    CHECK_EQ(meta.getPath("image.artist").asString(""), std::string("Jane Doe"));
+    CHECK_EQ(meta.getPath("image.description").asString(""),
+             std::string("compressed & fine"));
+}
+
+TEST(doc_ooxml_core_metadata) {
+    Fixture f;
+    auto ex = extract::makeDocExtractor();
+    const char* kDocx =
+        "application/vnd.openxmlformats-officedocument"
+        ".wordprocessingml.document";
+    CHECK(ex->applies(kDocx));
+    std::vector<uint8_t> docx = docxBytes();
+    Json patch = ex->extract(docx.data(), docx.size(), kDocx);
+    CHECK_EQ(patch.get("title").asString(""), std::string("Thesis Draft"));
+    CHECK_EQ(patch.get("author").asString(""), std::string("Jane Doe"));
+    CHECK_EQ(patch.get("editor").asString(""), std::string("John Editor"));
+    CHECK_EQ(patch.get("subject").asString(""),
+             std::string("Renovation & planning"));
+    CHECK_EQ(patch.get("keywords").asString(""),
+             std::string("thesis; metafs"));
+    CHECK_EQ(patch.get("created").asNumber(0), 1714557600.0);
+    CHECK_EQ(patch.get("mtime").asNumber(0), 1718454600.0);
+
+    // and through the full write path (doc.* namespace)
+    Json meta = f.put("thesis.docx", docx, kDocx);
+    CHECK_EQ(meta.getPath("doc.title").asString(""),
+             std::string("Thesis Draft"));
+    CHECK_EQ(meta.getPath("doc.author").asString(""), std::string("Jane Doe"));
+    CHECK_EQ(meta.getPath("doc.mtime").asNumber(0), 1718454600.0);
+
+    // junk zip-less content: empty patch, no throw
+    std::vector<uint8_t> junk{'P', 'K', 3, 4};
+    CHECK_EQ(ex->extract(junk.data(), junk.size(), kDocx).size(), size_t(0));
+}
+
+TEST(doc_odf_metadata) {
+    Fixture f;
+    const char* kOdt = "application/vnd.oasis.opendocument.text";
+    std::vector<uint8_t> odt = odtBytes();
+    Json meta = f.put("plan.odt", odt, kOdt);
+    CHECK_EQ(meta.getPath("doc.title").asString(""), std::string("Party Plan"));
+    CHECK_EQ(meta.getPath("doc.author").asString(""), std::string("Jane Doe"));
+    CHECK_EQ(meta.getPath("doc.description").asString(""),
+             std::string("Guests & supplies"));
+    CHECK_EQ(meta.getPath("doc.creator_tool").asString(""),
+             std::string("MetaWriter/1.0"));
+    CHECK_EQ(meta.getPath("doc.keywords").asString(""),
+             std::string("party, summer"));
+    CHECK_EQ(meta.getPath("doc.created").asNumber(0), 1714557600.0);
+    CHECK_EQ(meta.getPath("doc.mtime").asNumber(0), 1718454600.0);
+}
+
+TEST(doc_epub_metadata) {
+    Fixture f;
+    std::vector<uint8_t> epub = epubBytes();
+    Json meta = f.put("book.epub", epub, "application/epub+zip");
+    CHECK_EQ(meta.getPath("doc.title").asString(""), std::string("Summer Tales"));
+    CHECK_EQ(meta.getPath("doc.author").asString(""),
+             std::string("Janne Kirjoittaja"));
+    CHECK_EQ(meta.getPath("doc.publisher").asString(""),
+             std::string("North Press"));
+    CHECK_EQ(meta.getPath("doc.language").asString(""), std::string("en"));
+    CHECK_EQ(meta.getPath("doc.description").asString(""),
+             std::string("Stories & songs"));
+    CHECK_EQ(meta.getPath("doc.mtime").asNumber(0), 1718454600.0);
+}
+#endif  // METAFS_HAVE_ZLIB
 
 TEST(extractor_command_plugin) {
     // a shell "handler" reading stdin, emitting a JSON patch

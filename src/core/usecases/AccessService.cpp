@@ -445,6 +445,7 @@ std::string AccessService::guessMime(const std::string& name) {
     if (ext == "ogv") return "video/ogg";
     if (ext == "mp4") return "video/mp4";
     if (ext == "webm") return "video/webm";
+    if (ext == "mkv") return "video/x-matroska";
     if (ext == "wav") return "audio/x-wav";
     return "application/octet-stream";
 }

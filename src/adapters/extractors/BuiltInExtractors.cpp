@@ -2,6 +2,10 @@
 
 #include "core/entities/Json.hpp"
 
+#ifdef METAFS_HAVE_ZLIB
+#include <zlib.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -56,6 +60,55 @@ size_t findCI(const std::string& haystack, const std::string& needle,
     std::string h = lower(haystack);
     std::string n = lower(needle);
     return h.find(n, from);
+}
+
+// zlib inflate into a string. windowBits 15 = zlib stream (PNG zTXt),
+// -15 = raw deflate (zip members). Fails (false) when built without
+// zlib, on corrupt input, or past the 16 MiB output cap.
+bool zlibInflate(const uint8_t* d, size_t n, int windowBits,
+                 std::string& out) {
+#ifdef METAFS_HAVE_ZLIB
+    z_stream zs{};
+    zs.next_in = const_cast<Bytef*>(d);
+    zs.avail_in = static_cast<uInt>(n);
+    if (inflateInit2(&zs, windowBits) != Z_OK) return false;
+    std::vector<char> buf(64 * 1024);
+    bool ok = false;
+    int rc = Z_OK;
+    while (rc != Z_STREAM_END) {
+        zs.next_out = reinterpret_cast<Bytef*>(buf.data());
+        zs.avail_out = static_cast<uInt>(buf.size());
+        rc = inflate(&zs, Z_NO_FLUSH);
+        if (rc != Z_OK && rc != Z_STREAM_END) break;
+        out.append(buf.data(), buf.size() - zs.avail_out);
+        if (out.size() > 16u * 1024 * 1024) break;
+        if (rc == Z_OK && zs.avail_out != 0) break;  // needs more input
+    }
+    ok = rc == Z_STREAM_END;
+    inflateEnd(&zs);
+    return ok;
+#else
+    (void)d;
+    (void)n;
+    (void)windowBits;
+    (void)out;
+    return false;
+#endif
+}
+
+// XML entity decoding for the handful of entities that appear in
+// document metadata.
+std::string xmlUnescape(std::string s) {
+    auto rep = [&](const std::string& a, const std::string& b) {
+        size_t p;
+        while ((p = s.find(a)) != std::string::npos) s.replace(p, a.size(), b);
+    };
+    rep("&amp;", "&");
+    rep("&lt;", "<");
+    rep("&gt;", ">");
+    rep("&quot;", "\"");
+    rep("&apos;", "'");
+    return s;
 }
 
 // Text statistics shared by the plain-text and html extractors.
@@ -258,8 +311,20 @@ private:
         }
     }
 
-    // PNG tEXt chunks (RFC 2083): keyword\0text. The standard keywords
-    // map to the same image.* keys the EXIF side uses.
+    // PNG text keywords (tEXt/zTXt/iTXt) to the same image.* keys the
+    // EXIF side uses.
+    static void pngKeyword(Json& patch, const std::string& key,
+                           const std::string& val) {
+        if (val.empty()) return;
+        if (key == "Title") patch.set("title", val);
+        else if (key == "Author") patch.set("artist", val);
+        else if (key == "Description") patch.set("description", val);
+        else if (key == "Copyright") patch.set("copyright", val);
+        else if (key == "Software") patch.set("software", val);
+    }
+
+    // PNG tEXt/zTXt/iTXt chunks (RFC 2083): zTXt text and compressed
+    // iTXt text are zlib streams.
     static void pngText(const uint8_t* d, size_t n, Json& patch) {
         if (n < 8) return;
         size_t pos = 8;  // signature
@@ -268,8 +333,8 @@ private:
                            (uint32_t(d[pos + 2]) << 8) | uint32_t(d[pos + 3]);
             const uint8_t* type = d + pos + 4;
             if (pos + 8 + len > n) return;
+            const uint8_t* chunk = d + pos + 8;
             if (std::memcmp(type, "tEXt", 4) == 0) {
-                const uint8_t* chunk = d + pos + 8;
                 const uint8_t* nul =
                     static_cast<const uint8_t*>(std::memchr(chunk, 0, len));
                 if (nul && nul > chunk) {
@@ -277,12 +342,52 @@ private:
                                     static_cast<size_t>(nul - chunk));
                     std::string val(reinterpret_cast<const char*>(nul + 1),
                                     len - static_cast<size_t>(nul - chunk) - 1);
-                    if (key == "Title") patch.set("title", val);
-                    else if (key == "Author") patch.set("artist", val);
-                    else if (key == "Description")
-                        patch.set("description", val);
-                    else if (key == "Copyright") patch.set("copyright", val);
-                    else if (key == "Software") patch.set("software", val);
+                    pngKeyword(patch, key, val);
+                }
+            } else if (std::memcmp(type, "zTXt", 4) == 0) {
+                // keyword\0 compression_method zlib-stream
+                const uint8_t* nul =
+                    static_cast<const uint8_t*>(std::memchr(chunk, 0, len));
+                if (nul && nul > chunk && nul + 2 <= chunk + len &&
+                    nul[1] == 0) {
+                    std::string key(reinterpret_cast<const char*>(chunk),
+                                    static_cast<size_t>(nul - chunk));
+                    const uint8_t* z = nul + 2;
+                    std::string val;
+                    if (z <= chunk + len &&
+                        zlibInflate(z, static_cast<size_t>(chunk + len - z),
+                                    15, val))
+                        pngKeyword(patch, key, val);
+                }
+            } else if (std::memcmp(type, "iTXt", 4) == 0) {
+                // keyword\0 compression_flag compression_method
+                // language\0 translated_keyword\0 utf-8 text
+                const uint8_t* nul =
+                    static_cast<const uint8_t*>(std::memchr(chunk, 0, len));
+                if (nul && nul > chunk && nul + 3 <= chunk + len) {
+                    std::string key(reinterpret_cast<const char*>(chunk),
+                                    static_cast<size_t>(nul - chunk));
+                    bool compressed = nul[1] == 1 && nul[2] == 0;
+                    const uint8_t* lang = nul + 3;
+                    const uint8_t* langEnd = static_cast<const uint8_t*>(
+                        std::memchr(lang, 0, static_cast<size_t>(chunk + len - lang)));
+                    if (langEnd) {
+                        const uint8_t* tr = langEnd + 1;
+                        const uint8_t* trEnd = static_cast<const uint8_t*>(
+                            std::memchr(tr, 0, static_cast<size_t>(chunk + len - tr)));
+                        if (trEnd && trEnd + 1 <= chunk + len) {
+                            const uint8_t* text = trEnd + 1;
+                            size_t textLen =
+                                static_cast<size_t>(chunk + len - text);
+                            std::string val;
+                            if (compressed)
+                                zlibInflate(text, textLen, 15, val);
+                            else
+                                val.assign(reinterpret_cast<const char*>(text),
+                                           textLen);
+                            pngKeyword(patch, key, val);
+                        }
+                    }
                 }
             } else if (std::memcmp(type, "IEND", 4) == 0) {
                 return;
@@ -313,19 +418,6 @@ private:
         if (liEnd == std::string::npos || liEnd > close) return "";
         std::string v = xml.substr(liGt + 1, liEnd - liGt - 1);
         return v;
-    }
-
-    static std::string xmlUnescape(std::string s) {
-        auto rep = [&](const std::string& a, const std::string& b) {
-            size_t p;
-            while ((p = s.find(a)) != std::string::npos) s.replace(p, a.size(), b);
-        };
-        rep("&amp;", "&");
-        rep("&lt;", "<");
-        rep("&gt;", ">");
-        rep("&quot;", "\"");
-        rep("&apos;", "'");
-        return s;
     }
 
     static std::string trimmed(std::string s) {
@@ -557,19 +649,27 @@ private:
 // MP4/MOV: an ISO base media box walk down to moov/mvhd (duration)
 // and the trak/tkhd (display dimensions). Only the two useful boxes
 // are read; unknown boxes are skipped by size.
+// WebM/MKV: a minimal EBML walk down to Segment/Info (TimecodeScale,
+// Duration, DateUTC) and Tracks/TrackEntry (PixelWidth/PixelHeight).
 class VideoExtractor : public Extractor {
 public:
     std::string name() const override { return "video"; }
 
     bool applies(const std::string& mime) const override {
-        return mime == "video/mp4" || mime == "video/quicktime";
+        return mime == "video/mp4" || mime == "video/quicktime" ||
+               mime == "video/webm" || mime == "video/x-matroska";
     }
 
     Json extract(const uint8_t* data, size_t size,
                  const std::string& mime) const override {
-        (void)mime;
         Json patch = Json::makeObject();
         if (size < 12) return patch;
+        if (mime == "video/webm" || mime == "video/x-matroska") {
+            static const uint8_t kEbml[4] = {0x1A, 0x45, 0xDF, 0xA3};
+            if (std::memcmp(data, kEbml, 4) != 0) return patch;
+            ebmlTop(data, size, patch);
+            return patch;
+        }
         if (std::memcmp(data + 4, "ftyp", 4) != 0 &&
             std::memcmp(data + 4, "moov", 4) != 0)
             return patch;
@@ -661,6 +761,155 @@ private:
         if (w > 0 && h > 0 && !patch.contains("width")) {
             patch.set("width", w);
             patch.set("height", h);
+        }
+    }
+
+    // ---- Matroska/WebM (EBML) ----
+    // Reads a vint ([1, 8] bytes); for sizes the marker bit is
+    // stripped. Returns the consumed length, 0 on malformed input.
+    // allOnes: an "unknown" size extending to the end of its parent.
+    static size_t ebmlVint(const uint8_t* d, size_t n, uint64_t& v,
+                           bool stripMarker, bool& allOnes) {
+        allOnes = false;
+        if (n < 1 || d[0] == 0) return 0;
+        int len = 1;
+        while (len < 8 && (d[0] & (0x80 >> (len - 1))) == 0) ++len;
+        if (static_cast<size_t>(len) > n) return 0;
+        uint64_t val = 0;
+        for (int i = 0; i < len; ++i) val = (val << 8) | d[i];
+        if (stripMarker) val &= ~(uint64_t(1) << (7 * len));
+        allOnes = stripMarker && val == ((uint64_t(1) << (7 * len)) - 1);
+        v = val;
+        return static_cast<size_t>(len);
+    }
+
+    struct Ebml {
+        uint64_t id;
+        size_t body;
+        size_t end;
+    };
+
+    // Next element within [pos, limit); false on malformed/short data.
+    static bool ebmlNext(const uint8_t* d, size_t n, size_t pos,
+                         size_t limit, Ebml& e) {
+        if (pos >= limit || limit > n) return false;
+        uint64_t id = 0, size = 0;
+        bool allOnes = false;
+        size_t idLen = ebmlVint(d + pos, limit - pos, id, false, allOnes);
+        if (idLen == 0) return false;
+        size_t sizeLen =
+            ebmlVint(d + pos + idLen, limit - pos - idLen, size, true, allOnes);
+        if (sizeLen == 0) return false;
+        size_t body = pos + idLen + sizeLen;
+        if (allOnes) size = limit - body;  // unknown size: to the end
+        if (body > limit || size > limit - body) return false;
+        e.id = id;
+        e.body = body;
+        e.end = body + size;
+        return true;
+    }
+
+    static uint64_t ebmlUint(const uint8_t* p, size_t len) {
+        uint64_t v = 0;
+        for (size_t i = 0; i < len && i < 8; ++i) v = (v << 8) | p[i];
+        return v;
+    }
+
+    static double ebmlFloat(const uint8_t* p, size_t len) {
+        if (len == 4) {
+            uint32_t bits = rdBE32(p);
+            float f;
+            std::memcpy(&f, &bits, sizeof(f));
+            return static_cast<double>(f);
+        }
+        if (len == 8) {
+            uint64_t bits = rdBE64(p);
+            double f;
+            std::memcpy(&f, &bits, sizeof(f));
+            return f;
+        }
+        return 0.0;
+    }
+
+    // Top level: only the Segment matters (0x18538067)
+    static void ebmlTop(const uint8_t* d, size_t n, Json& patch) {
+        Ebml e;
+        size_t pos = 0;
+        while (ebmlNext(d, n, pos, n, e)) {
+            if (e.id == 0x18538067) ebmlSegment(d, n, e.body, e.end, patch);
+            pos = e.end;
+        }
+    }
+
+    static void ebmlSegment(const uint8_t* d, size_t n, size_t start,
+                            size_t end, Json& patch) {
+        Ebml e;
+        for (size_t pos = start; ebmlNext(d, n, pos, end, e); pos = e.end) {
+            if (e.id == 0x1549A966) ebmlInfo(d, n, e.body, e.end, patch);
+            else if (e.id == 0x1654AE6B)
+                ebmlTracks(d, n, e.body, e.end, patch);
+        }
+    }
+
+    // Info: TimecodeScale (default 1e6 ns), Duration, DateUTC
+    static void ebmlInfo(const uint8_t* d, size_t n, size_t start,
+                         size_t end, Json& patch) {
+        uint64_t scale = 1000000;
+        double duration = 0;
+        int64_t date = 0;
+        bool haveDuration = false, haveDate = false;
+        Ebml e;
+        for (size_t pos = start; ebmlNext(d, n, pos, end, e); pos = e.end) {
+            size_t len = e.end - e.body;
+            if (e.id == 0x2AD7B1 && len > 0 && len <= 8)
+                scale = ebmlUint(d + e.body, len);
+            else if (e.id == 0x4489 && (len == 4 || len == 8)) {
+                duration = ebmlFloat(d + e.body, len);
+                haveDuration = true;
+            } else if (e.id == 0x4461 && len == 8) {
+                date = static_cast<int64_t>(rdBE64(d + e.body));
+                haveDate = true;
+            }
+        }
+        if (haveDuration && duration > 0)
+            patch.set("duration",
+                      duration * static_cast<double>(scale) / 1e9);
+        // DateUTC: nanoseconds since 2001-01-01 UTC
+        if (haveDate)
+            patch.set("mtime", 978307200.0 + static_cast<double>(date) / 1e9);
+    }
+
+    static void ebmlTracks(const uint8_t* d, size_t n, size_t start,
+                           size_t end, Json& patch) {
+        Ebml e;
+        for (size_t pos = start; ebmlNext(d, n, pos, end, e); pos = e.end)
+            if (e.id == 0xAE) ebmlTrack(d, n, e.body, e.end, patch);
+    }
+
+    // the first video track (a TrackEntry with a Video element) with
+    // nonzero pixel dimensions wins
+    static void ebmlTrack(const uint8_t* d, size_t n, size_t start,
+                         size_t end, Json& patch) {
+        Ebml e;
+        for (size_t pos = start; ebmlNext(d, n, pos, end, e); pos = e.end)
+            if (e.id == 0xE0) ebmlVideo(d, n, e.body, e.end, patch);
+    }
+
+    // Video element children (Matroska spec): PixelWidth/PixelHeight
+    static void ebmlVideo(const uint8_t* d, size_t n, size_t start,
+                         size_t end, Json& patch) {
+        uint64_t w = 0, h = 0;
+        Ebml e;
+        for (size_t pos = start; ebmlNext(d, n, pos, end, e); pos = e.end) {
+            size_t len = e.end - e.body;
+            if (e.id == 0xB0 && len > 0 && len <= 8)
+                w = ebmlUint(d + e.body, len);
+            else if (e.id == 0xBA && len > 0 && len <= 8)
+                h = ebmlUint(d + e.body, len);
+        }
+        if (w > 0 && h > 0 && !patch.contains("width")) {
+            patch.set("width", static_cast<double>(w));
+            patch.set("height", static_cast<double>(h));
         }
     }
 };
@@ -907,6 +1156,256 @@ public:
     }
 };
 
+// Content of the first <tag ...>...</tag> (tag includes its namespace
+// prefix, e.g. "dc:title"), entities decoded, trimmed. `next` (when
+// given) receives the position after the closing tag. Empty on miss;
+// the tag name must be followed by whitespace, '>' or '/' so that
+// "dc:date" does not match "dc:datexyz".
+std::string xmlTag(const std::string& xml, const char* tag, size_t from = 0,
+                   size_t* next = nullptr) {
+    if (next) *next = std::string::npos;
+    std::string open = std::string("<") + tag;
+    size_t e = xml.find(open, from);
+    while (e != std::string::npos) {
+        if (e + open.size() >= xml.size()) return "";
+        char after = xml[e + open.size()];
+        if (after == '>' || after == '/' || after == ' ' || after == '\t' ||
+            after == '\r' || after == '\n')
+            break;
+        e = xml.find(open, e + 1);
+    }
+    if (e == std::string::npos) return "";
+    size_t gt = xml.find('>', e);
+    size_t close = xml.find(std::string("</") + tag + ">", e);
+    if (gt == std::string::npos || close == std::string::npos || gt >= close)
+        return "";
+    if (next) *next = close + std::strlen(tag) + 3;
+    return trim(xmlUnescape(xml.substr(gt + 1, close - gt - 1)));
+}
+
+// ISO 8601 subset (YYYY-MM-DD[Thh:mm[:ss[.frac]]], trailing Z or
+// offset ignored) to epoch seconds; 0 when unparseable.
+double isoEpoch(const std::string& iso) {
+    if (iso.size() < 10) return 0;
+    int y = 0, mo = 0, dd = 0;
+    if (std::sscanf(iso.c_str(), "%d-%d-%d", &y, &mo, &dd) != 3) return 0;
+    struct tm t {};
+    t.tm_year = y - 1900;
+    t.tm_mon = mo - 1;
+    t.tm_mday = dd;
+    double frac = 0;
+    if (iso.size() >= 16) {
+        int h = 0, mi = 0;
+        double s = 0;
+        int got = std::sscanf(iso.c_str() + 10, "%*c%d:%d:%lf", &h, &mi, &s);
+        if (got >= 2) {
+            t.tm_hour = h;
+            t.tm_min = mi;
+            t.tm_sec = static_cast<int>(s);
+            frac = s - static_cast<int>(s);
+        }
+    }
+    time_t epoch = ::timegm(&t);
+    if (epoch <= 0) return 0;
+    return static_cast<double>(epoch) + frac;
+}
+
+// Document metadata from ZIP-based formats (in-process, no external
+// unzip): OOXML core properties (docProps/core.xml), ODF metadata
+// (meta.xml) and the EPUB OPF package metadata. Written under doc.*.
+class DocExtractor : public Extractor {
+public:
+    std::string name() const override { return "doc"; }
+
+    bool applies(const std::string& mime) const override {
+        static const char* kMimes[] = {
+            "application/vnd.openxmlformats-officedocument"
+            ".wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument"
+            ".spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument"
+            ".presentationml.presentation",
+            "application/vnd.oasis.opendocument.text",
+            "application/vnd.oasis.opendocument.spreadsheet",
+            "application/vnd.oasis.opendocument.presentation",
+            "application/epub+zip",
+            "application/epub"};
+        for (const char* m : kMimes)
+            if (mime == m) return true;
+        return false;
+    }
+
+    Json extract(const uint8_t* data, size_t size,
+                 const std::string& mime) const override {
+        Json patch = Json::makeObject();
+        if (size < 4 || std::memcmp(data, "PK\x03\x04", 4) != 0) return patch;
+        if (mime.rfind("application/vnd.openxmlformats", 0) == 0) {
+            std::string core = zipMember(data, size, "docProps/core.xml");
+            if (!core.empty()) ooxmlCore(core, patch);
+        } else if (mime.rfind("application/vnd.oasis.opendocument", 0) == 0) {
+            std::string meta = zipMember(data, size, "meta.xml");
+            if (!meta.empty()) odfMeta(meta, patch);
+        } else {  // EPUB: container.xml names the OPF metadata member
+            std::string container =
+                zipMember(data, size, "META-INF/container.xml");
+            std::string opfPath = xmlAttr(container, "rootfile", "full-path");
+            if (!opfPath.empty()) {
+                std::string opf = zipMember(data, size, opfPath);
+                if (!opf.empty()) epubOpf(opf, patch);
+            }
+        }
+        return patch;
+    }
+
+private:
+    static void setIf(Json& patch, const char* key, const std::string& v) {
+        if (!v.empty()) patch.set(key, v);
+    }
+
+    static uint16_t le16(const uint8_t* p) {
+        return static_cast<uint16_t>(uint16_t(p[0]) |
+                                     (uint16_t(p[1]) << 8));
+    }
+
+    static uint32_t le32(const uint8_t* p) {
+        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
+               (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+    }
+
+    // Decompressed content of one zip member (stored or deflate),
+    // empty on miss. Metadata members are capped at 8 MiB.
+    static std::string zipMember(const uint8_t* d, size_t n,
+                                 const std::string& want) {
+        if (n < 22) return "";
+        // end-of-central-directory: scan backwards (max 22 + comment)
+        size_t floorPos = n > 65557 ? n - 65557 : 0;
+        size_t eocd = 0;
+        bool found = false;
+        size_t p = n - 22;
+        while (true) {
+            if (std::memcmp(d + p, "PK\x05\x06", 4) == 0) {
+                eocd = p;
+                found = true;
+                break;
+            }
+            if (p == floorPos) break;
+            --p;
+        }
+        if (!found) return "";
+        size_t entries = le16(d + eocd + 10);
+        size_t pos = le32(d + eocd + 16);  // central directory offset
+        for (size_t i = 0; i < entries && pos + 46 <= n; ++i) {
+            if (std::memcmp(d + pos, "PK\x01\x02", 4) != 0) return "";
+            uint16_t method = le16(d + pos + 10);
+            uint32_t csize = le32(d + pos + 20);
+            uint32_t usize = le32(d + pos + 24);
+            size_t nameLen = le16(d + pos + 28);
+            size_t extraLen = le16(d + pos + 30);
+            size_t commentLen = le16(d + pos + 32);
+            size_t namePos = pos + 46;
+            size_t lho = le32(d + pos + 42);
+            if (namePos + nameLen > n) return "";
+            std::string name(reinterpret_cast<const char*>(d + namePos),
+                             nameLen);
+            if (name == want) {
+                if (lho + 30 > n || std::memcmp(d + lho, "PK\x03\x04", 4) != 0)
+                    return "";
+                size_t dataPos = lho + 30 + le16(d + lho + 26) +
+                                  le16(d + lho + 28);
+                if (usize > 8u * 1024 * 1024) return "";
+                if (dataPos > n || csize > n - dataPos) return "";
+                if (method == 0)
+                    return std::string(
+                        reinterpret_cast<const char*>(d + dataPos), csize);
+                if (method == 8) {
+                    std::string out;
+                    if (!zlibInflate(d + dataPos, csize, -15, out))
+                        return "";
+                    return out;
+                }
+                return "";
+            }
+            pos = namePos + nameLen + extraLen + commentLen;
+        }
+        return "";
+    }
+
+    // Value of attr in the first <tag ...> element, e.g. the EPUB
+    // rootfile full-path. The tag name must be followed by whitespace,
+    // '>' or '/' so "rootfile" does not match "rootfiles".
+    static std::string xmlAttr(const std::string& xml, const char* tag,
+                               const char* attr) {
+        std::string open = std::string("<") + tag;
+        size_t e = xml.find(open);
+        while (e != std::string::npos) {
+            if (e + open.size() >= xml.size()) return "";
+            char after = xml[e + open.size()];
+            if (after == '>' || after == '/' || after == ' ' || after == '\t' ||
+                after == '\r' || after == '\n')
+                break;
+            e = xml.find(open, e + 1);
+        }
+        if (e == std::string::npos) return "";
+        size_t gt = xml.find('>', e);
+        if (gt == std::string::npos) return "";
+        std::string needle = std::string(attr) + "=\"";
+        size_t a = xml.find(needle, e);
+        if (a == std::string::npos || a > gt) return "";
+        size_t v = a + needle.size();
+        size_t end = xml.find('"', v);
+        if (end == std::string::npos || end > gt) return "";
+        return xmlUnescape(xml.substr(v, end - v));
+    }
+
+    // OOXML core properties (docProps/core.xml)
+    static void ooxmlCore(const std::string& xml, Json& patch) {
+        setIf(patch, "title", xmlTag(xml, "dc:title"));
+        setIf(patch, "author", xmlTag(xml, "dc:creator"));
+        setIf(patch, "editor", xmlTag(xml, "cp:lastModifiedBy"));
+        setIf(patch, "subject", xmlTag(xml, "dc:subject"));
+        setIf(patch, "keywords", xmlTag(xml, "cp:keywords"));
+        double created = isoEpoch(xmlTag(xml, "dcterms:created"));
+        double modified = isoEpoch(xmlTag(xml, "dcterms:modified"));
+        if (created > 0) patch.set("created", created);
+        if (modified > 0) patch.set("mtime", modified);
+    }
+
+    // ODF package metadata (meta.xml)
+    static void odfMeta(const std::string& xml, Json& patch) {
+        setIf(patch, "title", xmlTag(xml, "dc:title"));
+        setIf(patch, "author", xmlTag(xml, "dc:creator"));
+        setIf(patch, "description", xmlTag(xml, "dc:description"));
+        setIf(patch, "subject", xmlTag(xml, "dc:subject"));
+        setIf(patch, "creator_tool", xmlTag(xml, "meta:generator"));
+        // meta:keyword repeats per keyword: join them
+        std::string keywords;
+        std::string kw;
+        size_t pos = 0;
+        while (!(kw = xmlTag(xml, "meta:keyword", pos, &pos)).empty()) {
+            if (!keywords.empty()) keywords += ", ";
+            keywords += kw;
+        }
+        setIf(patch, "keywords", keywords);
+        double created = isoEpoch(xmlTag(xml, "meta:creation-date"));
+        double modified = isoEpoch(xmlTag(xml, "dc:date"));
+        if (created > 0) patch.set("created", created);
+        if (modified > 0) patch.set("mtime", modified);
+    }
+
+    // EPUB package metadata (the OPF named by container.xml)
+    static void epubOpf(const std::string& xml, Json& patch) {
+        setIf(patch, "title", xmlTag(xml, "dc:title"));
+        setIf(patch, "author", xmlTag(xml, "dc:creator"));
+        setIf(patch, "publisher", xmlTag(xml, "dc:publisher"));
+        setIf(patch, "language", xmlTag(xml, "dc:language"));
+        setIf(patch, "description", xmlTag(xml, "dc:description"));
+        setIf(patch, "subject", xmlTag(xml, "dc:subject"));
+        double modified = isoEpoch(xmlTag(xml, "dcterms:modified"));
+        if (modified <= 0) modified = isoEpoch(xmlTag(xml, "dc:date"));
+        if (modified > 0) patch.set("mtime", modified);
+    }
+};
+
 // Shell-quote a value for single-quoted embedding in a command line.
 std::string shellQuote(const std::string& v) {
     std::string out = "'";
@@ -946,9 +1445,14 @@ std::shared_ptr<Extractor> makeVideoExtractor() {
     return std::make_shared<VideoExtractor>();
 }
 
+std::shared_ptr<Extractor> makeDocExtractor() {
+    return std::make_shared<DocExtractor>();
+}
+
 std::vector<std::shared_ptr<Extractor>> makeBuiltInExtractors() {
     return {makeTextExtractor(), makeHtmlExtractor(), makeImageExtractor(),
-            makeVideoExtractor(), makeAudioExtractor(), makePdfExtractor()};
+            makeVideoExtractor(), makeAudioExtractor(), makePdfExtractor(),
+            makeDocExtractor()};
 }
 
 CommandExtractor::CommandExtractor(std::string name,
