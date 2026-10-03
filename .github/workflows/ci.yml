@@ -84,7 +84,8 @@ jobs:
             test_research_workflow \
             test_photo_geo_workflow \
             test_network_operations \
-            test_web_operations
+            test_web_operations \
+            test_sync_watch
           do
             echo "::group::$t"
             python3 "$t.py"

@@ -65,6 +65,7 @@ metafs_warnings(metafs_sqlauth)
 # CLI support (smart values)
 add_library(metafs_cli
   adapters/cli/SmartValues.cpp
+  adapters/cli/DirWatcher.cpp
   adapters/cli/Cli.cpp
 )
 target_include_directories(metafs_cli PUBLIC ${CMAKE_SOURCE_DIR}/src)

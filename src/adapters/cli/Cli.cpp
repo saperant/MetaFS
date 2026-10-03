@@ -1,6 +1,7 @@
 #include "adapters/cli/Cli.hpp"
 
 #include "accessapi/TagViews.hpp"
+#include "adapters/cli/DirWatcher.hpp"
 #include "adapters/cli/SmartValues.hpp"
 #include "core/entities/Errors.hpp"
 
@@ -216,6 +217,7 @@ void Cli::usage() {
            "volume\n"           "  put -r <dir> [--parent <uid>]       import a directory tree "
            "(mtime preserved)\n"
            "  sync -r <dir> [--parent <uid>] [--delete]\n"
+           "  sync -r --watch <dir> [...]           keep tree in sync\n"
            "                                       delta-sync a directory tree "
            "(skips unchanged, optional remote deletion)\n"
            "  get <uid> <dst-path>                  export content\n"
@@ -1202,15 +1204,42 @@ int Cli::cmdSync(int argc, char** argv) {
     auto args = argsToVector(argc, argv, 0);
     if (hasFlag(args, "-r")) {
         bool deleteRemote = hasFlag(args, "--delete");
+        bool watch = hasFlag(args, "--watch");
+        int quietMs = 2000;
+        std::string q = optValue(args, "--quiet");
+        if (!q.empty()) {
+            try {
+                quietMs = std::stoi(q);
+            } catch (const std::exception&) {
+                quietMs = 0;
+            }
+            if (quietMs <= 0) {
+                std::cerr << "sync: invalid --quiet: " << q << "\n";
+                return 1;
+            }
+        }
         if (args.empty()) {
-            std::cerr << "sync -r <dir> [--parent <uid>] [--delete]\n";
+            std::cerr << "sync -r <dir> [--parent <uid>] [--delete] "
+                          "[--watch [--quiet <ms>]]\n";
             return 1;
         }
         std::string parent = optValue(args, "--parent", "0");
         if (parent != "0") parent = resolveItemUid(parent);
+        if (watch) {
+            // one initial import, then keep the tree in sync whenever
+            // the source quiets down
+            std::string dir = args[0];
+            syncTree(dir, parent, true, deleteRemote);
+            cli::DirWatcher watcher(dir, quietMs, [this, dir, parent,
+                                                    deleteRemote] {
+                syncTree(dir, parent, true, deleteRemote);
+            });
+            return watcher.run();
+        }
         return syncTree(args[0], parent, true, deleteRemote);
     }
-    std::cerr << "sync -r <dir> [--parent <uid>] [--delete]\n";
+    std::cerr << "sync -r <dir> [--parent <uid>] [--delete] "
+                  "[--watch [--quiet <ms>]]\n";
     return 1;
 }
 
