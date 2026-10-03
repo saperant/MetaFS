@@ -1142,6 +1142,143 @@ TEST(e2e_fuse_tag_view_config_created_after_start) {
     CHECK(containsName(adapter.dirEntries("/"), "PartyStuff"));
 }
 
+TEST(e2e_smart_directories) {
+    std::string root = mkTempDir();
+    auto api = makeApi(root);
+    api->volumeCreate("smartvol");
+
+    // two songs of one album, one of another, and a June 2024 photo
+    auto putSong = [&](const std::string& name, const char* data,
+                       const std::string& artist, const std::string& album) {
+        std::string path = root + "/" + name;
+        writeFile(path, data);
+        Json meta = api->itemPut("smartvol", name, "0", path);
+        Json patch = Json::makeObject();
+        patch.setPath("audio.artist", artist);
+        patch.setPath("audio.album", album);
+        api->itemMetaSet("smartvol", meta.get("uid").asString(), patch, {},
+                         0);
+        return meta.get("uid").asString();
+    };
+    std::string songA = putSong("track-one.mp3", "song a", "The Band",
+                                "First Album");
+    std::string songB = putSong("track-two.mp3", "song b", "The Band",
+                                "First Album");
+    std::string songC = putSong("other.mp3", "song c", "Solo Artist",
+                                "Debut");
+    std::string photoPath = root + "/pic.jpg";
+    writeFile(photoPath, "photo bytes");
+    Json photoMeta = api->itemPut("smartvol", "pic.jpg", "0", photoPath);
+    std::string photoUid = photoMeta.get("uid").asString();
+    Json photoPatch = Json::makeObject();
+    photoPatch.setPath("image.mtime", 1718454600.0);  // 2024-06-15
+    api->itemMetaSet("smartvol", photoUid, photoPatch, {}, 0);
+
+    // the smart directory configuration is a volume-root item
+    std::string cfgFile = root + "/smartdirs.json";
+    writeFile(cfgFile, "{\"Music\": \"audio.artist/audio.album\","
+                       " \"Photos\": \"image.mtime:%Y/image.mtime:%m\"}");
+    api->itemPut("smartvol", ".smartdirs.json", "0", cfgFile);
+
+    FuseAdapter adapter(api, "smartvol");
+
+    // the roots appear at the volume root
+    std::vector<std::string> rootEntries = adapter.dirEntries("/");
+    CHECK(containsName(rootEntries, "Music"));
+    CHECK(containsName(rootEntries, "Photos"));
+
+    // levels walk the metadata values
+    CHECK(containsName(adapter.dirEntries("/Music"), "The Band"));
+    CHECK(containsName(adapter.dirEntries("/Music"), "Solo Artist"));
+    std::vector<std::string> band = adapter.dirEntries("/Music/The Band");
+    CHECK(containsName(band, "First Album"));
+    CHECK(!containsName(band, "Debut"));
+    std::vector<std::string> album =
+        adapter.dirEntries("/Music/The Band/First Album");
+    CHECK(containsName(album, "track-one.mp3"));
+    CHECK(containsName(album, "track-two.mp3"));
+    CHECK(!containsName(album, "other.mp3"));
+
+    // files resolve through the virtual tree and read normally
+    FuseAdapter::Resolved r =
+        adapter.resolve("/Music/The Band/First Album/track-two.mp3");
+    CHECK(r.virtualEntry);
+    CHECK_EQ(r.uid, songB);
+    char buf[32] = {};
+    int n = adapter.readFile("/Music/The Band/First Album/track-two.mp3",
+                             buf, sizeof(buf) - 1, 0);
+    CHECK_EQ(n, 6);
+    CHECK_EQ(std::string(buf, static_cast<size_t>(n)), std::string("song b"));
+
+    // date-formatted levels: June 2024 (mid-month, timezone-safe)
+    CHECK(containsName(adapter.dirEntries("/Photos"), "2024"));
+    CHECK(containsName(adapter.dirEntries("/Photos/2024"), "06"));
+    CHECK_EQ(
+        adapter.resolve("/Photos/2024/06/pic.jpg").uid, photoUid);
+    // an item without the key is absent from the tree
+    CHECK(!containsName(adapter.dirEntries("/Photos/2024/06"),
+                        ".smartdirs.json"));
+
+    // smart trees are read-only
+    CHECK_EQ(adapter.createFile("/Music/The Band/First Album/new.mp3", 0644),
+             -EROFS);
+    CHECK_EQ(adapter.removeFile("/Music/The Band/First Album/track-one.mp3"),
+             -EROFS);
+
+    // a value that no item carries is not a directory
+    bool noEntry = false;
+    try {
+        adapter.resolve("/Music/Nobody");
+    } catch (const Error& e) {
+        noEntry = e.code() == Errc::NoEntry;
+    }
+    CHECK(noEntry);
+
+    // two items of the same name in one album disambiguate via ~uid
+    auto putDup = [&](const std::string& folder) {
+        std::string path = root + "/" + folder + ".mp3";
+        writeFile(path, "duplicate named file");
+        Json dir = api->itemMkdir("smartvol", folder, "0");
+        Json meta = api->itemPut("smartvol", "dup.mp3",
+                                 dir.get("uid").asString(), path);
+        std::string uid = meta.get("uid").asString();
+        Json patch = Json::makeObject();
+        patch.setPath("audio.artist", "Solo Artist");
+        patch.setPath("audio.album", "Debut");
+        api->itemMetaSet("smartvol", uid, patch, {}, 0);
+        return uid;
+    };
+    std::string dup1 = putDup("dups1");
+    std::string dup2 = putDup("dups2");
+    std::vector<std::string> debut =
+        adapter.dirEntries("/Music/Solo Artist/Debut");
+    CHECK(containsName(debut, "other.mp3"));
+    CHECK(containsName(debut, "dup.mp3~" + dup1));
+    CHECK(containsName(debut, "dup.mp3~" + dup2));
+    CHECK(!containsName(debut, "dup.mp3"));
+    CHECK_EQ(adapter.resolve("/Music/Solo Artist/Debut/other.mp3").uid,
+             songC);
+    CHECK_EQ(adapter.resolve("/Music/Solo Artist/Debut/dup.mp3~" + dup1)
+                 .uid, dup1);
+    // the plain colliding name is ambiguous, not resolvable
+    bool ambiguous = false;
+    try {
+        adapter.resolve("/Music/Solo Artist/Debut/dup.mp3");
+    } catch (const Error& e) {
+        ambiguous = e.code() == Errc::NoEntry;
+    }
+    CHECK(ambiguous);
+
+    // dropping the configuration removes the virtual trees
+    Json all = api->itemFind("smartvol", Json::makeObject(), "", false, 0,
+                             -1);
+    for (const auto& item : all.array())
+        if (item.get("name").asString() == ".smartdirs.json")
+            api->itemRm("smartvol", item.get("uid").asString());
+    CHECK(!containsName(adapter.dirEntries("/"), "Music"));
+    CHECK(!containsName(adapter.dirEntries("/"), "Photos"));
+}
+
 TEST(e2e_fuse_lazy_api_factory) {
     std::string root = mkTempDir();
     auto api = makeApi(root);

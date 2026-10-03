@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <set>
 
 namespace metafs {
@@ -148,6 +149,80 @@ std::string dirname(const std::string& path) {
     return path.substr(0, pos);
 }
 
+// ---- smart directories ----
+
+// A usable directory name from a metadata value: "/" would create
+// spurious path levels, "."/".." escape the tree, "" is no entry.
+// Empty result means the item does not belong at this level.
+std::string dirName(std::string v) {
+    if (v.empty() || v == "." || v == "..") return "";
+    for (char& c : v)
+        if (c == '/') c = '_';
+    return v;
+}
+
+// The directory name an item takes at a smart-directory level: a
+// string value as-is, a numeric epoch through the optional strftime
+// format (local time). "" when the key is absent or unusable.
+std::string smartValue(const SmartKeySpec& spec, const Json& meta) {
+    Json v = meta.getPath(spec.key);
+    if (v.isString()) return dirName(v.asString());
+    if (v.isNumber()) {
+        char buf[64];
+        if (spec.fmt.empty()) {
+            std::snprintf(buf, sizeof(buf), "%g", v.asNumber(0));
+        } else {
+            time_t t = static_cast<time_t>(v.asNumber(0));
+            struct tm tmv {};
+            if (!::localtime_r(&t, &tmv)) return "";
+            size_t n = ::strftime(buf, sizeof(buf), spec.fmt.c_str(), &tmv);
+            if (n == 0) return "";
+        }
+        return dirName(buf);
+    }
+    return "";
+}
+
+// The smart directory a path segment list starts with (nullptr when
+// the path is outside every smart tree).
+const SmartDir* smartDirAt(const std::vector<SmartDir>& dirs,
+                                     const std::vector<std::string>& segs,
+                                     size_t& extra) {
+    for (const auto& sd : dirs) {
+        if (segs.size() < sd.root.size() ||
+            !std::equal(sd.root.begin(), sd.root.end(), segs.begin()))
+            continue;
+        extra = segs.size() - sd.root.size();
+        return &sd;
+    }
+    return nullptr;
+}
+
+// Items of a smart tree whose first-level key exists and whose
+// already-matched directory components match the path segments.
+std::vector<Json> smartMatches(IAccessApi& api, const std::string& vol,
+                               const SmartDir& sd,
+                               const std::vector<std::string>& segs,
+                               size_t matched) {
+    Json q = Json::makeObject();
+    Json cond = Json::makeObject();
+    cond.set("$exists", true);
+    // query keys are flat dotted paths (the engine resolves them via
+    // getPath), like `mfs find audio.artist:...`
+    q.set(sd.keys[0].key, cond);
+    Json hits = api.itemFind(vol, q, "uid", false, 0, -1);
+    std::vector<Json> out;
+    if (!hits.isArray()) return out;
+    for (const auto& h : hits.array()) {
+        bool ok = true;
+        for (size_t i = 0; i < matched && ok; ++i)
+            if (smartValue(sd.keys[i], h) != segs[sd.root.size() + i])
+                ok = false;
+        if (ok) out.push_back(h);
+    }
+    return out;
+}
+
 }  // namespace
 
 TagViews::TagViews(std::string volume) : volume_(std::move(volume)) {}
@@ -177,7 +252,12 @@ Resolved TagViews::resolve(IAccessApi& api, const std::string& path) {
         r.meta = realResolve(api, volume_, segs);
     } catch (const Error& e) {
         if (e.code() != Errc::NoEntry) throw;
-        return resolveView(api, segs);
+        try {
+            return resolveView(api, segs);
+        } catch (const Error& e2) {
+            if (e2.code() != Errc::NoEntry) throw;
+            return resolveSmart(api, segs);
+        }
     }
     r.uid = r.meta.get("uid").asString();
     r.isDir = r.meta.get("type").asString() == "folder";
@@ -274,6 +354,61 @@ Resolved TagViews::resolveView(IAccessApi& api,
     throw Error(Errc::NoEntry, "no such path");
 }
 
+Resolved TagViews::resolveSmart(IAccessApi& api,
+                                const std::vector<std::string>& segs) {
+    std::vector<SmartDir> dirs = smartDirs(api);
+    size_t extra = 0;
+    const SmartDir* sd = smartDirAt(dirs, segs, extra);
+    if (!sd) throw Error(Errc::NoEntry, "no such path");
+    Resolved r;
+    r.virtualEntry = true;
+    if (extra <= sd->keys.size()) {
+        // a virtual directory level; deeper levels must exist among
+        // the items (an unmatched component is not a directory)
+        if (extra >= 1 &&
+            smartMatches(api, volume_, *sd, segs, extra).empty())
+            throw Error(Errc::NoEntry, "no such smart directory");
+        r.isDir = true;
+        return r;
+    }
+    if (extra == sd->keys.size() + 1) {
+        // a file: the full key chain matched, then the item name
+        std::vector<Json> items =
+            smartMatches(api, volume_, *sd, segs, sd->keys.size());
+        const std::string& leaf = segs.back();
+        const Json* match = nullptr;
+        size_t matches = 0;
+        for (const auto& it : items)
+            if (it.get("name").asString() == leaf) {
+                match = &it;
+                ++matches;
+            }
+        if (matches == 0) {
+            auto tilde = leaf.rfind('~');
+            if (tilde != std::string::npos && tilde > 0) {
+                std::string base = leaf.substr(0, tilde);
+                std::string uid = leaf.substr(tilde + 1);
+                for (const auto& it : items)
+                    if (it.get("name").asString() == base &&
+                        it.get("uid").asString() == uid) {
+                        match = &it;
+                        ++matches;
+                    }
+            }
+        }
+        if (matches != 1)
+            throw Error(Errc::NoEntry,
+                        matches > 1
+                            ? "ambiguous smart directory name (use <name>~<uid>)"
+                            : "no such path");
+        r.meta = *match;
+        r.uid = r.meta.get("uid").asString();
+        r.isDir = r.meta.get("type").asString() == "folder";
+        return r;
+    }
+    throw Error(Errc::NoEntry, "no such path");
+}
+
 std::vector<std::string> TagViews::dirEntries(IAccessApi& api,
                                               const std::string& path) {
     std::vector<std::string> out;
@@ -330,6 +465,44 @@ std::vector<std::string> TagViews::dirEntries(IAccessApi& api,
         }
         for (const auto& item : kv.second)
             add(kv.first + "~" + item->get("uid").asString());
+    }
+    // smart directories: roots appear at their configured level,
+    // deeper levels show the distinct metadata values; the last level
+    // shows the matching file names
+    for (const auto& sd : smartDirs(api)) {
+        if (segs.size() < sd.root.size()) {
+            if (std::equal(segs.begin(), segs.end(), sd.root.begin()))
+                add(sd.root[segs.size()]);
+            continue;
+        }
+        if (!std::equal(sd.root.begin(), sd.root.end(), segs.begin()))
+            continue;
+        size_t extra = segs.size() - sd.root.size();
+        if (extra > sd.keys.size()) continue;
+        std::vector<Json> items =
+            smartMatches(api, volume_, sd, segs, extra);
+        if (extra == sd.keys.size()) {
+            // the leaf: file names (disambiguated on collision)
+            std::map<std::string, std::vector<const Json*>> leafNames;
+            for (const auto& item : items)
+                leafNames[item.get("name").asString()].push_back(&item);
+            for (const auto& kv : leafNames) {
+                if (kv.second.size() == 1 && seen.insert(kv.first).second) {
+                    out.push_back(kv.first);
+                    continue;
+                }
+                for (const auto* item : kv.second)
+                    add(kv.first + "~" + item->get("uid").asString());
+            }
+        } else {
+            // an intermediate level: the distinct values of this key
+            std::set<std::string> values;
+            for (const auto& item : items) {
+                std::string v = smartValue(sd.keys[extra], item);
+                if (!v.empty()) values.insert(v);
+            }
+            for (const auto& v : values) add(v);
+        }
     }
     // children of a virtual folder reached through a view
     if (!realDir) {
@@ -501,6 +674,99 @@ std::map<std::string, std::vector<std::string>> TagViews::viewConfigComps(
     std::map<std::string, std::vector<std::string>> out;
     for (const auto& kv : viewConfig_)
         out[kv.first] = splitSegments(kv.second);
+    return out;
+}
+
+void TagViews::refreshSmartConfig(IAccessApi& api) {
+    // mtx_ held
+    Json q = Json::makeObject();
+    q.set("name", ".smartdirs.json");
+    q.set("parent", "0");
+    Json hits;
+    try {
+        hits = api.itemFind(volume_, q, "", false, 0, -1);
+    } catch (const Error&) {
+        return;  // keep the last known configuration
+    }
+    if (!hits.isArray() || hits.size() == 0) {
+        if (smartConfigStamp_ != "-") {
+            smartConfig_.clear();
+            smartConfigLoaded_ = true;
+            smartConfigStamp_ = "-";
+        }
+        return;
+    }
+    Json meta = hits.array()[0];
+    std::string stamp = meta.get("uid").asString() + ":" +
+                        std::to_string(meta.get("mtime").asNumber(0)) + ":" +
+                        std::to_string(meta.get("size").asInt(0));
+    if (smartConfigLoaded_ && stamp == smartConfigStamp_) return;
+    std::string content;
+    try {
+        api.itemGetContent(
+            volume_, meta.get("uid").asString(),
+            [&](const uint8_t* p, int64_t len) {
+                content.append(reinterpret_cast<const char*>(p),
+                               static_cast<size_t>(len));
+            });
+    } catch (const Error&) {
+        return;
+    }
+    Json cfg;
+    smartConfig_.clear();
+    if (Json::parse(content, cfg) && cfg.isObject()) {
+        for (const auto& kv : cfg.object()) {
+            if (!kv.second.isString()) continue;
+            std::string root = kv.first;
+            std::string keys = kv.second.asString();
+            std::vector<std::string> rootComps = splitSegments(root);
+            std::vector<std::string> keyComps = splitSegments(keys);
+            bool ok = !rootComps.empty() && !keyComps.empty();
+            for (const auto& c : rootComps)
+                if (c == ".." || c == "." || c == ".tags") ok = false;
+            for (const auto& k : keyComps)
+                if (k.empty() || k == ".." || k == ".") ok = false;
+            if (ok) smartConfig_[root] = keys;
+        }
+    }
+    smartConfigLoaded_ = true;
+    smartConfigStamp_ = stamp;
+}
+
+std::vector<SmartDir> TagViews::smartDirs(IAccessApi& api) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    refreshSmartConfig(api);
+    std::vector<SmartDir> out;
+    for (const auto& kv : smartConfig_) {
+        SmartDir sd;
+        sd.root = splitSegments(kv.first);
+        for (const std::string& spec : splitSegments(kv.second)) {
+            // "<dotted.key>" or "<dotted.key>:<strftime>"
+            auto colon = spec.find(':');
+            SmartKeySpec ks;
+            ks.key = colon == std::string::npos
+                         ? spec
+                         : spec.substr(0, colon);
+            ks.fmt = colon == std::string::npos
+                         ? std::string()
+                         : spec.substr(colon + 1);
+            bool valid = !ks.key.empty() && ks.key != "." && ks.key != "..";
+            for (char c : ks.key)
+                if (c == '/' || c == '*') valid = false;
+            if (ks.fmt.empty() && colon != std::string::npos) valid = false;
+            if (!valid) {
+                sd.keys.clear();
+                break;
+            }
+            sd.keys.push_back(std::move(ks));
+        }
+        if (!sd.keys.empty()) out.push_back(std::move(sd));
+    }
+    // longest roots first, for deterministic overlap resolution
+    std::stable_sort(out.begin(), out.end(),
+                     [](const SmartDir& a, const SmartDir& b) {
+                         return a.root.size() > b.root.size();
+                     });
     return out;
 }
 

@@ -57,6 +57,31 @@ US-20).
 6. **Descending.** A tagged folder appears as a directory; paths below
    it resolve through the real `parent`/`name` hierarchy.
 
+7. **Smart directories.** A JSON item `.smartdirs.json` at the volume
+   root holds a dictionary mapping a virtual path to a chain of
+   metadata keys — files appear under the virtual path in one
+   directory per key:
+
+   ```json
+   {"Music": "audio.artist/audio.album",
+    "Photos": "image.mtime:%Y/image.mtime:%m"}
+   ```
+
+   gives `Music/<artist>/<album>/<name>` and `Photos/<year>/<month>/
+   <name>`. A key is a dotted metadata path; a numeric (epoch) value
+   can carry a `:<strftime>` format (`%Y`, `%m`, local time). String
+   values are used as directory names as-is ("/" is replaced with
+   "_"); items without the key are simply absent from the tree, and
+   a value no item carries is not a directory. Colliding names use
+   the `<name>~<uid>` form. The same precedence, read-only, and
+   live-config-reload rules as the tag views apply; the resolution
+   order is real tree, tag views, then smart directories.
+
+   Smart trees are materialized by the same components — FUSE mounts,
+   `mfs ls <path>/`, path-addressed CLI commands (`mfs get
+   Music/<artist>/<album>/<song>`), and the web `GET /{vol}/tree/`
+   endpoints — with no per-interface code.
+
 ## Implementation
 
 The resolution lives in one shared component, `src/accessapi/TagViews`:

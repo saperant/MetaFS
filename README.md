@@ -125,6 +125,28 @@ storage lives elsewhere. Manage the mounts with
 `systemctl --user status|restart|stop metafs-fuse.service`
 (or `metafs-fuse@<volume>.service`).
 
+## Smart directories
+
+Tag views and smart directories organize files by metadata without
+moving them. A JSON item `.smartdirs.json` at the volume root maps a
+virtual path to a chain of metadata keys; files appear under that path
+in one directory per key:
+
+```json
+{"Music": "audio.artist/audio.album",
+ "Photos": "image.mtime:%Y/image.mtime:%m"}
+```
+
+gives `Music/<artist>/<album>/<name>` and `Photos/<year>/<month>/<name>`
+in the FUSE mount, `mfs ls Music/<artist>/`, path-addressed commands
+(`mfs get Music/<artist>/<album>/<song>`), and the web tree endpoints.
+Numeric (epoch) keys take a `:<strftime>` format; items without the key
+are absent from the tree. The trees are read-only views — edit the
+metadata or the config (edits are picked up live, no remount needed).
+Tags have their own mechanism: every tagged item is visible under
+`.tags/<tag>/<name>`, and `.tagviews.json` maps a tag to any path
+(`docs/plans/tag-views.md`).
+
 ## Location lookup
 
 Photos with GPS EXIF get `location.{lat,long,elevation}` extracted

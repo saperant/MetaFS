@@ -802,6 +802,85 @@ def test_parent_flag_positional_fallback(harness):
     return True
 
 
+def test_smart_directories(harness):
+    """Smart directories (.smartdirs.json): files appear under a
+    virtual path in one directory per metadata key — Music/<artist>/
+    <album>/<name> and Photos/<year>/<month>/<name>."""
+    print("\n=== Testing Smart Directories ===")
+
+    volume = "smart_dirs_test"
+    harness.create_volume(volume)
+
+    def put_with_meta(name, meta_pairs):
+        path = os.path.join(harness.temp_dir, name)
+        with open(path, "w") as f:
+            f.write("content of " + name)
+        result = harness.put_file(volume, path, name)
+        assert result.returncode == 0
+        uid = result.stdout.split("uid=")[1].split()[0]
+        args = ["--volume", volume, "meta"]
+        for key, value in meta_pairs:
+            args.append(f"--{key}={value}")
+        args.append(uid)
+        r = harness.run_cli(args)
+        assert r.returncode == 0, r.stderr
+
+    put_with_meta("song.mp3", [("audio.artist", "The Band"),
+                               ("audio.album", "First Album")])
+    put_with_meta("photo.jpg", [("image.mtime", "1718454600")])
+
+    cfg = os.path.join(harness.temp_dir, "sd.json")
+    with open(cfg, "w") as f:
+        json.dump({"Music": "audio.artist/audio.album",
+                   "Photos": "image.mtime:%Y/image.mtime:%m"}, f)
+    r = harness.run_cli(["--volume", volume, "put", cfg, ".smartdirs.json"])
+    assert r.returncode == 0, r.stderr
+
+    # the virtual roots appear at the volume root
+    root = harness.run_cli(["--volume", volume, "ls"]).stdout.split()  # noqa: E501
+    assert "Music" in root, f"Music missing from root: {root}"
+    assert "Photos" in root, f"Photos missing from root: {root}"
+
+    # levels walk the metadata values
+    artists = harness.run_cli(["--volume", volume, "ls", "Music/"]).stdout.splitlines()
+    assert artists == ["The Band"], f"artists wrong: {artists}"
+    albums = harness.run_cli(["--volume", volume, "ls", "Music/The Band/"]).stdout.splitlines()
+    assert albums == ["First Album"], f"albums wrong: {albums}"
+    songs = harness.run_cli(
+        ["--volume", volume, "ls", "Music/The Band/First Album/"]).stdout.splitlines()
+    assert songs == ["song.mp3"], f"songs wrong: {songs}"
+
+    # strftime-formatted numeric levels
+    years = harness.run_cli(["--volume", volume, "ls", "Photos/"]).stdout.splitlines()
+    assert years == ["2024"], f"years wrong: {years}"
+    months = harness.run_cli(["--volume", volume, "ls", "Photos/2024/"]).stdout.splitlines()
+    assert months == ["06"], f"months wrong: {months}"
+    photos = harness.run_cli(["--volume", volume, "ls", "Photos/2024/06/"]).stdout.splitlines()
+    assert photos == ["photo.jpg"], f"photos wrong: {photos}"
+
+    # files resolve and fetch through the virtual tree
+    out = os.path.join(harness.temp_dir, "fetched.mp3")
+    r = harness.run_cli(["--volume", volume, "get",
+                         "Music/The Band/First Album/song.mp3", out])
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert f.read() == "content of song.mp3"
+
+    # smart trees are read-only
+    r = harness.run_cli(["--volume", volume, "mkdir", "Music/Nope"],
+                        check=False)
+    assert r.returncode != 0, "mkdir under a smart directory must fail"
+
+    print("  ✓ virtual roots at the volume root")
+    print("  ✓ Music/<artist>/<album>/<name> levels")
+    print("  ✓ Photos/<year>/<month>/<name> levels (strftime)")
+    print("  ✓ get through a smart path")
+    print("  ✓ smart trees read-only")
+    print("✓ Smart Directories PASSED")
+
+    return True
+
+
 def test_meta_keys_listing(harness):
     """`mfs meta --keys[=prefix]` lists the item's key paths so the
     user can see what --key= accepts (key completion)."""
@@ -872,6 +951,7 @@ def run_tests():
         ("Tag Operations", test_tag_operations),
         ("Tag Removal and Clear", test_tag_removal_and_clear),
         ("Directory Tagging", test_tag_directory),
+        ("Smart Directories", test_smart_directories),
         ("meta --keys Listing", test_meta_keys_listing),
         
         # Parent Folder Tests
