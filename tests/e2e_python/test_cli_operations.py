@@ -86,7 +86,7 @@ class MetaFSTestHarness:
     
     def drop_volume(self, name):
         """Drop a volume."""
-        result = self.run_cli(["volume", "drop", name], check=False)
+        result = self.run_cli(["volume", "drop", "--yes", name], check=False)
         return result.returncode == 0
     
     def put_file(self, volume, src_path, dest_name, parent_uid="0"):
@@ -863,6 +863,35 @@ def test_name_and_auto_volume(harness):
     print("✓ name/path addressing and auto-volume PASSED")
 
 
+def test_volume_drop_confirmation(harness):
+    """`mfs volume drop` refuses without --yes in non-interactive runs."""
+    print("\n=== volume drop confirmation ===")
+
+    volume = "drop_confirm_test"
+    assert harness.create_volume(volume), "Failed to create volume"
+    src = os.path.join(harness.temp_dir, "x.txt")
+    with open(src, "w") as f:
+        f.write("x")
+    result = harness.run_cli(["--volume", volume, "put", src, "x.txt"])
+    assert result.returncode == 0
+
+    # non-interactive drop without --yes must refuse and keep the volume
+    result = harness.run_cli(["volume", "drop", volume], check=False)
+    assert result.returncode != 0, "drop without --yes must fail"
+    assert "--yes" in result.stderr, f"error must hint --yes: {result.stderr}"
+    result = harness.run_cli(["volume", "list"])
+    assert f"<{volume}>" in result.stdout, "volume must survive the refusal"
+    print("  ✓ drop refused without --yes")
+
+    # --yes drops it
+    result = harness.run_cli(["volume", "drop", "--yes", volume],
+                             check=False)
+    assert result.returncode == 0, f"drop --yes failed: {result.stderr}"
+    result = harness.run_cli(["volume", "list"])
+    assert f"<{volume}>" not in result.stdout, "volume must be gone"
+    print("  ✓ drop with --yes works")
+
+
 # =============================================================================
 # Test Runner
 # =============================================================================
@@ -899,6 +928,9 @@ def run_tests():
 
         # UX: name/path addressing, auto-volume
         ("name/path addressing + auto-volume", test_name_and_auto_volume),
+
+        # Safety: volume drop confirmation
+        ("volume drop confirmation", test_volume_drop_confirmation),
     ]
     
     passed = 0

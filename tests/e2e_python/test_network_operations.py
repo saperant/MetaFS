@@ -278,7 +278,7 @@ def test_network_volume_operations(harness):
     result = harness.run_cli([
         "--remote", f"{harness.server_host}:{harness.server_port}",
         "--token", token,
-        "volume", "drop", "network_test"
+        "volume", "drop", "--yes", "network_test"
     ], check=False)
     assert result.returncode == 0, f"Volume drop failed: {result.stderr}"
     print("  ✓ Volume dropped")

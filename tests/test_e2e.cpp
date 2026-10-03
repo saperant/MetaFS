@@ -90,9 +90,9 @@ TEST(e2e_cli_volume_lifecycle) {
 
     // Drop volume via CLI
     {
-        const char* args[] = {"mfs", "volume", "drop", "testvol"};
+        const char* args[] = {"mfs", "volume", "drop", "--yes", "testvol"};
         Cli cli(api);
-        CHECK_EQ(cli.run(4, const_cast<char**>(args)), 0);
+        CHECK_EQ(cli.run(5, const_cast<char**>(args)), 0);
     }
 }
 

@@ -418,7 +418,7 @@ def test_postgres_volume_operations():
         print("  ✓ Volume listed")
         
         # Drop volume
-        result = harness.run_cli(["volume", "drop", "test_vol"])
+        result = harness.run_cli(["volume", "drop", "--yes", "test_vol"])
         assert result.returncode == 0
         print("  ✓ Volume dropped")
         
@@ -489,7 +489,7 @@ def test_postgres_item_operations():
         print(f"  ✓ Found {len(items)} item(s)")
         
         # Clean up
-        harness.run_cli(["volume", "drop", "pg_test"])
+        harness.run_cli(["volume", "drop", "--yes", "pg_test"])
 
         return True
     except Exception as e:
@@ -580,7 +580,7 @@ def test_postgres_metadata_operations():
         print(f"  ✓ Query found {len(items)} item(s)")
 
         # Clean up
-        harness.run_cli(["volume", "drop", "pg_meta"])
+        harness.run_cli(["volume", "drop", "--yes", "pg_meta"])
 
         return True
     except Exception as e:
@@ -636,7 +636,7 @@ def test_mariadb_volume_operations():
         print("  ✓ Volume listed")
         
         # Drop volume
-        result = harness.run_cli(["volume", "drop", "test_vol"])
+        result = harness.run_cli(["volume", "drop", "--yes", "test_vol"])
         assert result.returncode == 0
         print("  ✓ Volume dropped")
         
@@ -704,7 +704,7 @@ def test_mariadb_item_operations():
         print(f"  ✓ Found {len(items)} item(s)")
         
         # Clean up
-        harness.run_cli(["volume", "drop", "mdb_test"])
+        harness.run_cli(["volume", "drop", "--yes", "mdb_test"])
         
         return True
     except Exception as e:

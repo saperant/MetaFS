@@ -161,7 +161,8 @@ void Cli::usage() {
            "volume root, or a path (real, .tags/..., or a view path)\n"
            "interchangeably.\n\n"
            "commands:\n"
-           "  volume create|list|drop|info <name>   manage volumes (metafs)\n"
+           "  volume create|list|drop|info <name>   manage volumes (metafs);\n"
+           "    drop asks for confirmation (--yes to skip)\n"
            "  volume grant|revoke <name> <user> [--rw] sharing grants\n"
            "  volume grants <name>                  list sharing grants\n"
            "  volume index <name> <key>             index a metadata key\n"
@@ -442,8 +443,39 @@ int Cli::cmdVolume(int argc, char** argv) {
     }
     if (sub == "drop") {
         if (args.empty()) {
-            std::cerr << "volume drop <name>\n";
+            std::cerr << "volume drop <name> [--yes]\n";
             return 1;
+        }
+        // Dropping a volume deletes all its items and content with no
+        // way back: confirm on a terminal, require --yes in scripts
+        // and pipes.
+        bool confirmed = hasFlag(args, "--yes") || hasFlag(args, "-y");
+        if (!confirmed) {
+            int64_t items = -1;
+            try {
+                Json info = api_->volumeInfo(args[0]);
+                items = info.get("items").asInt(-1);
+            } catch (const Error&) {
+            }
+            if (::isatty(0)) {
+                std::cout << "volume drop <" << args[0] << ">"
+                          << (items > 0
+                                  ? " (" + std::to_string(items) +
+                                        " items)"
+                                  : "")
+                          << " deletes all items and content."
+                             " Continue? [y/N] ";
+                std::cout.flush();
+                std::string answer;
+                std::getline(std::cin, answer);
+                confirmed = (answer == "y" || answer == "Y" ||
+                             answer == "yes");
+            }
+            if (!confirmed) {
+                std::cerr << "mfs: volume drop aborted"
+                             " (pass --yes to skip the prompt)\n";
+                return 1;
+            }
         }
         api_->volumeDrop(args[0]);
         std::cout << "volume <" << args[0] << "> dropped\n";
