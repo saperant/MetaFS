@@ -2,6 +2,7 @@
 
 #include "accessapi/IAccessApi.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -57,6 +58,14 @@ public:
     int createFile(const std::string& path, mode_t mode);
     int createDir(const std::string& path, mode_t mode);
     int readFile(const std::string& path, char* buf, size_t size, off_t off);
+    // Reads through an open handle: fuse_open loads the item content
+    // once (same load-and-slice pattern as the web server's range
+    // serving) and every read is a plain slice. This is what the FUSE
+    // read callback uses; readFile(path, ...) re-loads per call and
+    // exists for in-process users (tests).
+    uint64_t openHandle(const std::string& uid);
+    int readFileHandle(uint64_t handle, char* buf, size_t size, off_t off);
+    void closeHandle(uint64_t handle);
     int writeFile(const std::string& path, const char* buf, size_t size,
                   off_t off);
     // Flush the open write buffer (or the pending mknod/create) for path
@@ -95,6 +104,10 @@ public:
     // plain touch), so a first write does not leave an empty placeholder
     // revision behind in the trash.
     std::set<std::string> pendingFiles_;
+    // Open read handles: content loaded at fuse_open, sliced at
+    // fuse_read, freed at fuse_release. Guarded by mtx like the rest.
+    std::map<uint64_t, std::vector<uint8_t>> readBuffers_;
+    uint64_t nextHandle_ = 1;
     // libfuse serves requests from several worker threads: all mutable
     // adapter state below is guarded by this mutex. It is recursive
     // because the path helpers nest (uidForPath -> metaForPath ->

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import json
 import time
+import hashlib
 import signal
 
 # Add this directory to the path so the harness import works both when
@@ -448,6 +449,74 @@ def test_fuse_and_cli_interoperability(harness):
         fuse_harness.cleanup()
 
 
+def test_fuse_concurrent_reads(harness):
+    """Regression: concurrent readers must not clobber each other.
+
+    FuseAdapter::readFile used to dump the whole item to one shared
+    temp file (/tmp/metafs-read.<pid>) per read; libfuse serves reads
+    from several threads, so two simultaneous readers overwrote each
+    other's dump — EIO or silently wrong bytes (broken images).
+    """
+    print("\n=== FUSE Concurrent Reads ===")
+
+    import hashlib
+    import threading
+
+    volume = "test_concurrent_reads"
+    fuse_harness = FuseTestHarness()
+    try:
+        assert fuse_harness.start_fuse(volume), "Failed to start FUSE mount"
+
+        # Two distinct files, large enough to span many read blocks
+        payloads = {}
+        for name in ("reader_a.bin", "reader_b.bin"):
+            payload = os.urandom(3 * 1024 * 1024)
+            payloads[name] = payload
+            src = os.path.join(fuse_harness.temp_dir, name)
+            with open(src, "wb") as f:
+                f.write(payload)
+            result = subprocess.run(
+                [get_mfs_cli(), "--volume", volume, "put", src, name],
+                env=fuse_harness.env, capture_output=True, text=True,
+                timeout=30
+            )
+            assert result.returncode == 0, f"put failed: {result.stderr}"
+
+        results = []
+        errors = []
+
+        def read_and_hash(fname):
+            try:
+                with open(os.path.join(fuse_harness.mount_point, fname),
+                          "rb") as f:
+                    results.append((fname, hashlib.sha256(f.read()).hexdigest()))
+            except Exception as e:  # noqa: BLE001 - collect and assert below
+                errors.append((fname, str(e)))
+
+        threads = [threading.Thread(target=read_and_hash, args=(n,))
+                   for n in payloads for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        assert not errors, f"concurrent readers failed: {errors}"
+        assert len(results) == len(payloads) * 2, \
+            f"not all concurrent readers completed: {results}"
+
+        for name, payload in payloads.items():
+            expected = hashlib.sha256(payload).hexdigest()
+            for fname, got in results:
+                if fname != name:
+                    continue
+                assert got == expected, \
+                    f"{name}: concurrent read corrupted the data " \
+                    f"(got {got}, expected {expected})"
+
+        print("✓ FUSE Concurrent Reads PASSED")
+    finally:
+        fuse_harness.cleanup()
+
+
 def test_fuse_nested_directories(harness):
     """Test creating and using nested directories via FUSE"""
     print("\n=== FUSE Nested Directories ===")
@@ -596,6 +665,7 @@ def run_tests():
         
         # Interoperability
         ("FUSE-CLI Interoperability", lambda: test_fuse_and_cli_interoperability(harness)),
+        ("FUSE Concurrent Reads", lambda: test_fuse_concurrent_reads(harness)),
         ("FUSE Nested Directories", lambda: test_fuse_nested_directories(harness)),
         
         # Bug detection tests

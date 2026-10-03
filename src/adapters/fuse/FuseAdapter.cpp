@@ -108,9 +108,19 @@ int fuse_rmdir(const char* path) {
 
 int fuse_open(const char* path, struct fuse_file_info* fi) {
     std::lock_guard<std::recursive_mutex> lock(g_adapter->mtx);
+    fi->fh = 0;
     try {
         FuseAdapter::Resolved r = g_adapter->resolve(path);
         (void)r;
+        // Read handles carry the item content so fuse_read is a plain
+        // slice. Write-only opens skip the load.
+        if (!r.uid.empty() && (fi->flags & O_ACCMODE) != O_WRONLY) {
+            try {
+                fi->fh = g_adapter->openHandle(r.uid);
+            } catch (const Error& e) {
+                return e.posixCode();
+            }
+        }
         return 0;
     } catch (const Error& e) {
         // A file created but not yet written exists as a pending path:
@@ -125,7 +135,9 @@ int fuse_open(const char* path, struct fuse_file_info* fi) {
 }
 
 int fuse_read(const char* path, char* buf, size_t size, off_t off,
-              struct fuse_file_info*) {
+              struct fuse_file_info* fi) {
+    if (fi && fi->fh)
+        return g_adapter->readFileHandle(fi->fh, buf, size, off);
     return g_adapter->readFile(path, buf, size, off);
 }
 
@@ -141,7 +153,8 @@ int fuse_truncate(const char* path, off_t size, struct fuse_file_info*) {
     return rc >= 0 ? 0 : rc;
 }
 
-int fuse_release(const char* path, struct fuse_file_info*) {
+int fuse_release(const char* path, struct fuse_file_info* fi) {
+    if (fi) g_adapter->closeHandle(fi->fh);
     return g_adapter->release(path);
 }
 
@@ -276,21 +289,56 @@ int FuseAdapter::readFile(const std::string& path, char* buf, size_t size,
     try {
         Resolved r = resolve(path);
         if (r.uid.empty()) return -EISDIR;
-        std::string tmp = "/tmp/metafs-read." + std::to_string(::getpid());
-        api()->itemGet(volume, r.uid, tmp);
-        FILE* f = std::fopen(tmp.c_str(), "rb");
-        if (!f) {
-            ::unlink(tmp.c_str());
-            return -EIO;
-        }
-        ::fseek(f, static_cast<long>(off), SEEK_SET);
-        size_t n = std::fread(buf, 1, size, f);
-        std::fclose(f);
-        ::unlink(tmp.c_str());
+        // Load into a call-local buffer and slice it: no shared temp
+        // file for concurrent reader threads to clobber (the old
+        // /tmp/metafs-read.<pid> dance returned EIO and wrong bytes
+        // under concurrent reads).
+        std::vector<uint8_t> content;
+        api()->itemGetContent(volume, r.uid,
+                              [&content](const uint8_t* p, int64_t n) {
+                                  content.insert(content.end(), p, p + n);
+                              });
+        if (off < 0) return -EINVAL;
+        if (static_cast<uint64_t>(off) >= content.size()) return 0;
+        size_t n = content.size() - static_cast<size_t>(off);
+        if (n > size) n = size;
+        std::memcpy(buf, content.data() + off, n);
         return static_cast<int>(n);
     } catch (const Error& e) {
         return e.posixCode();
     }
+}
+
+uint64_t FuseAdapter::openHandle(const std::string& uid) {
+    std::vector<uint8_t> content;
+    api()->itemGetContent(volume, uid,
+                          [&content](const uint8_t* p, int64_t n) {
+                              content.insert(content.end(), p, p + n);
+                          });
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    uint64_t h = nextHandle_++;
+    readBuffers_[h] = std::move(content);
+    return h;
+}
+
+int FuseAdapter::readFileHandle(uint64_t handle, char* buf, size_t size,
+                                off_t off) {
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    auto it = readBuffers_.find(handle);
+    if (it == readBuffers_.end()) return -EIO;
+    const std::vector<uint8_t>& content = it->second;
+    if (off < 0) return -EINVAL;
+    if (static_cast<uint64_t>(off) >= content.size()) return 0;
+    size_t n = content.size() - static_cast<size_t>(off);
+    if (n > size) n = size;
+    std::memcpy(buf, content.data() + off, n);
+    return static_cast<int>(n);
+}
+
+void FuseAdapter::closeHandle(uint64_t handle) {
+    if (handle == 0) return;
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    readBuffers_.erase(handle);
 }
 
 int FuseAdapter::writeFile(const std::string& path, const char* buf,
