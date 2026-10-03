@@ -404,19 +404,28 @@ def test_fuse_and_cli_interoperability(harness):
         
         # Create file via FUSE
         fuse_harness.write_file_via_fuse("fuse_file.txt", "Created via FUSE")
-        
-        # Verify file is visible via CLI
-        result = subprocess.run(
-            [cli, "--volume", volume, "ls", "-j"],
-            env=fuse_harness.env,
-            capture_output=True,
-            text=True,
-            timeout=10
-        )
-        assert result.returncode == 0, f"CLI list failed: {result.stderr}"
-        items = json.loads(result.stdout)
-        names = [item["name"] for item in items]
-        assert "fuse_file.txt" in names, f"FUSE-created file not visible via CLI: {names}"
+
+        # Verify file is visible via CLI. close() on the mount returns
+        # before the daemon's release() callback has committed the item,
+        # so poll briefly instead of asserting on the first listing.
+        names = []
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            result = subprocess.run(
+                [cli, "--volume", volume, "ls", "-j"],
+                env=fuse_harness.env,
+                capture_output=True,
+                text=True,
+                timeout=10
+            )
+            assert result.returncode == 0, f"CLI list failed: {result.stderr}"
+            items = json.loads(result.stdout)
+            names = [item["name"] for item in items]
+            if "fuse_file.txt" in names:
+                break
+            time.sleep(0.2)
+        assert "fuse_file.txt" in names, \
+            f"FUSE-created file not visible via CLI: {names}"
         
         # Get file via CLI and verify content
         result = subprocess.run(
