@@ -28,6 +28,15 @@ int fuse_getattr(const char* path, struct stat* st, struct fuse_file_info*) {
         std::memset(st, 0, sizeof(*st));
         st->st_mode = S_IFDIR | 0755;
         st->st_nlink = 2;
+        // the mount root is the volume: its timestamps are the volume
+        // ctime, and the owner is the serving user (not root/1970)
+        time_t t = static_cast<time_t>(a->volumeCtime());
+        if (t <= 0) t = ::time(nullptr);
+        st->st_mtime = t;
+        st->st_ctime = t;
+        st->st_atime = t;
+        st->st_uid = ::geteuid();
+        st->st_gid = ::getegid();
         return 0;
     }
     // created but not yet written: an empty regular file
@@ -36,6 +45,8 @@ int fuse_getattr(const char* path, struct stat* st, struct fuse_file_info*) {
         std::memset(st, 0, sizeof(*st));
         st->st_mode = S_IFREG | 0644;
         st->st_nlink = 1;
+        st->st_uid = ::geteuid();
+        st->st_gid = ::getegid();
         return 0;
     }
     try {
@@ -244,6 +255,16 @@ Json FuseAdapter::metaForPath(const std::string& path) {
 
 FuseAdapter::Resolved FuseAdapter::resolve(const std::string& path) {
     return views_.resolve(*api(), path);
+}
+
+double FuseAdapter::volumeCtime() {
+    try {
+        for (const auto& v : api()->volumesList().array())
+            if (v.get("name").asString("") == volume)
+                return v.get("ctime").asNumber(0);
+    } catch (const Error&) {
+    }
+    return 0;
 }
 
 std::vector<std::string> FuseAdapter::dirEntries(const std::string& path) {

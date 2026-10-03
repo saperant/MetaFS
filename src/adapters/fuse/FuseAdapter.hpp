@@ -47,6 +47,9 @@ public:
     // Full resolution: the ".tags" tree, then the real tree, then the
     // configured view paths. Throws Error(NoEntry) when nothing matches.
     Resolved resolve(const std::string& path);
+    // Ctime of the mounted volume (0 when unknown): the FUSE root
+    // getattr reports it as the mount directory's timestamps.
+    double volumeCtime();
     // Names visible in a directory: real children merged with virtual
     // entries (".tags", tag sub-directories, view-mapped items).
     std::vector<std::string> dirEntries(const std::string& path);

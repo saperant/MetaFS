@@ -802,6 +802,44 @@ def test_parent_flag_positional_fallback(harness):
     return True
 
 
+def test_meta_keys_listing(harness):
+    """`mfs meta --keys[=prefix]` lists the item's key paths so the
+    user can see what --key= accepts (key completion)."""
+    print("\n=== Testing meta --keys Listing ===")
+
+    volume = "meta_keys_test"
+    harness.create_volume(volume)
+
+    test_file = os.path.join(harness.temp_dir, "keys.txt")
+    with open(test_file, "w") as f:
+        f.write("key listing")
+    result = harness.put_file(volume, test_file, "keys.txt")
+    assert result.returncode == 0
+    uid = result.stdout.split("uid=")[1].split()[0]
+
+    # a nested object key
+    harness.run_cli(["--volume", volume, "meta",
+                     "--location.city=Vienna", "--location.country=Austria",
+                     uid])
+
+    out = harness.run_cli(["--volume", volume, "meta", "--keys", uid]).stdout
+    keys = out.split()
+    assert "name" in keys, f"system key missing: {keys}"
+    assert "location.city" in keys and "location.country" in keys, \
+        f"nested keys missing: {keys}"
+    assert keys == sorted(keys), f"keys not sorted: {keys}"
+
+    # prefix filter
+    filtered = harness.run_cli(
+        ["--volume", volume, "meta", "--keys=location", uid]).stdout.split()
+    assert filtered == ["location.city", "location.country"], \
+        f"prefix filter wrong: {filtered}"
+
+    print("✓ meta --keys Listing PASSED")
+
+    return True
+
+
 # ============================================================================
 # Test Runner
 # ============================================================================
@@ -834,6 +872,7 @@ def run_tests():
         ("Tag Operations", test_tag_operations),
         ("Tag Removal and Clear", test_tag_removal_and_clear),
         ("Directory Tagging", test_tag_directory),
+        ("meta --keys Listing", test_meta_keys_listing),
         
         # Parent Folder Tests
         ("Parent Flag with put", test_parent_folder_with_put),

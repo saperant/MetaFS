@@ -557,6 +557,29 @@ def test_fuse_nested_directories(harness):
         fuse_harness.cleanup()
 
 
+def test_fuse_root_stat(harness):
+    """The mount root reports the serving user and the volume ctime,
+    not root/1970 (the zeroed stat of the old getattr)."""
+    print("\n=== FUSE Root Stat ===")
+
+    volume = "test_root_stat_fuse"
+
+    fuse_harness = FuseTestHarness()
+    try:
+        assert fuse_harness.start_fuse(volume), "Failed to start FUSE mount"
+
+        st = os.stat(fuse_harness.mount_point)
+        assert st.st_uid == os.getuid(), \
+            f"root owner uid {st.st_uid}, expected {os.getuid()}"
+        assert st.st_gid == os.getgid(), \
+            f"root owner gid {st.st_gid}, expected {os.getgid()}"
+        assert st.st_mtime > 0, f"root mtime not set: {st.st_mtime}"
+
+        print("✓ FUSE Root Stat PASSED")
+    finally:
+        fuse_harness.cleanup()
+
+
 # =============================================================================
 # Bug Detection Tests for FUSE
 # =============================================================================
@@ -667,6 +690,7 @@ def run_tests():
         ("FUSE-CLI Interoperability", lambda: test_fuse_and_cli_interoperability(harness)),
         ("FUSE Concurrent Reads", lambda: test_fuse_concurrent_reads(harness)),
         ("FUSE Nested Directories", lambda: test_fuse_nested_directories(harness)),
+        ("FUSE Root Stat", lambda: test_fuse_root_stat(harness)),
         
         # Bug detection tests
         ("BUG: FUSE duplicate filenames", lambda: test_bug_fuse_duplicate_filenames(harness)),

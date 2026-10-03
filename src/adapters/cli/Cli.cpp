@@ -59,6 +59,23 @@ bool hasFlag(std::vector<std::string>& args, const std::string& flag) {
     return false;
 }
 
+// Dotted key paths of a metadata object (for `meta --keys`): nested
+// objects become "a.b.c" paths, arrays and scalars are leaves.
+void flattenKeys(const Json& j, const std::string& prefix,
+                 std::vector<std::string>& out) {
+    if (!j.isObject()) {
+        if (!prefix.empty()) out.push_back(prefix);
+        return;
+    }
+    for (const auto& kv : j.object()) {
+        std::string k = prefix.empty() ? kv.first : prefix + "." + kv.first;
+        if (kv.second.isObject() && kv.second.size() > 0)
+            flattenKeys(kv.second, k, out);
+        else
+            out.push_back(k);
+    }
+}
+
 std::string optValue(std::vector<std::string>& args, const std::string& name,
                      const std::string& dflt = "") {
     std::string prefix = name + "=";
@@ -183,6 +200,7 @@ void Cli::usage() {
            "  meta --key[]=v1,v2 ... <uid>          set an array (e.g. tags)\n"
            "  meta --key ... <uid>                  show key\n"
            "  meta --key= ... <uid>                 remove key\n"
+           "  meta --keys[=prefix] <uid>            list key paths\n"
            "  meta --expect-version=N ... <uid>     fail on version mismatch\n"
            "  relate <uid> <uid>...                 link items symmetrically\n"
            "  unrelate <uid> <uid>...               remove links\n"
@@ -818,16 +836,41 @@ int Cli::cmdMeta(int argc, char** argv) {
     }
     std::string uid;
     std::vector<std::string> metaArgs;
-    for (const auto& a : args) {
-        if (a.rfind("--", 0) == 0)
-            metaArgs.push_back(a);
-        else
-            uid = a;
+    // `meta --keys[=prefix] <item>`: list the item's key paths so the
+    // user can see what --key= accepts (key completion)
+    bool listKeys = false;
+    std::string keyPrefix;
+    for (auto it = args.begin(); it != args.end();) {
+        if (*it == "--keys") {
+            listKeys = true;
+            it = args.erase(it);
+        } else if (it->rfind("--keys=", 0) == 0) {
+            listKeys = true;
+            keyPrefix = it->substr(7);
+            it = args.erase(it);
+        } else if (it->rfind("--", 0) == 0) {
+            metaArgs.push_back(*it);
+            ++it;
+        } else {
+            uid = *it;
+            ++it;
+        }
     }
     if (!uid.empty()) uid = resolveItemUid(uid);
     if (uid.empty()) {
         std::cerr << "meta [--key=val ...] <uid>\n";
         return 1;
+    }
+    if (listKeys) {
+        Json meta = api_->itemMeta(volume_, uid);
+        std::vector<std::string> keys;
+        flattenKeys(meta, "", keys);
+        std::sort(keys.begin(), keys.end());
+        for (const auto& k : keys) {
+            if (!keyPrefix.empty() && k.rfind(keyPrefix, 0) != 0) continue;
+            std::cout << k << "\n";
+        }
+        return 0;
     }
     Json patch = metaPatchFromArgs(metaArgs);
     std::vector<std::string> removeKeys;
