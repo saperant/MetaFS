@@ -49,6 +49,82 @@ libmariadb.
 | `mfs --remote host:port` | 5 | all CLI subcommands over the network |
 | `metafs-web` | 6 | HTTP/REST server with JWT auth |
 
+## Mounting a volume at login (systemd)
+
+`metafs-fuse` mounts one volume per process, needs no root, and
+daemonizes by default — for a systemd unit keep it in the foreground
+with libfuse's `-f` so the service can be tracked and restarted.
+User units do not read `~/.bashrc`, so `METAFS_ROOT` must be set in
+the unit itself.
+
+One volume, mounted directly at `~/MetaFS`
+(`~/.config/systemd/user/metafs-fuse.service`):
+
+```ini
+[Unit]
+Description=MetaFS FUSE mount (volume main at ~/MetaFS)
+
+[Service]
+Type=simple
+Environment=METAFS_ROOT=%h/.local/share/metafs
+ExecStartPre=/usr/bin/mkdir -p %h/MetaFS
+ExecStart=%h/.local/bin/metafs-fuse --volume main %h/MetaFS -f
+ExecStop=/usr/bin/fusermount3 -u %h/MetaFS
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now metafs-fuse.service
+```
+
+Several volumes, one instance per volume, each mounted at
+`~/MetaFS/<volume>` — use a template unit
+(`~/.config/systemd/user/metafs-fuse@.service`):
+
+```ini
+[Unit]
+Description=MetaFS FUSE mount (volume %i at %h/MetaFS/%i)
+
+[Service]
+Type=simple
+Environment=METAFS_ROOT=%h/.local/share/metafs
+ExecStartPre=/usr/bin/mkdir -p %h/MetaFS/%i
+ExecStart=%h/.local/bin/metafs-fuse --volume %i %h/MetaFS/%i -f
+ExecStop=/usr/bin/fusermount3 -u %h/MetaFS/%i
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+mfs volume create photos
+systemctl --user daemon-reload
+systemctl --user enable --now metafs-fuse@main.service
+systemctl --user enable --now metafs-fuse@photos.service
+```
+
+The two layouts are mutually exclusive: `~/MetaFS` is either the
+mount itself (single-volume unit) or a plain parent directory holding
+the per-volume mounts (template units). A FUSE mount cannot be nested
+inside another FUSE mount — starting a template instance while the
+single-volume unit holds `~/MetaFS` fails with
+`status=4/NOPERMISSION` (and `ExecStartPre` would create the volume
+folder as a regular item inside the mounted volume).
+
+Both units assume the binaries are in `~/.local/bin` and the storage
+root is `~/.local/share/metafs` (a user-level install; the compiled-in
+default `/var/lib/metafs` requires root). Adjust `METAFS_ROOT` if your
+storage lives elsewhere. Manage the mounts with
+`systemctl --user status|restart|stop metafs-fuse.service`
+(or `metafs-fuse@<volume>.service`).
+
 ## Documentation
 
 * [docs/spec/](docs/spec/) — extracted MetaFS specification (source of truth)
