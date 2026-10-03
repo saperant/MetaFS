@@ -792,7 +792,7 @@ int Cli::cmdMeta(int argc, char** argv) {
         else
             uid = a;
     }
-    if (!uid.empty()) uid = resolveUid(uid);
+    if (!uid.empty()) uid = resolveItemUid(uid);
     if (uid.empty()) {
         std::cerr << "meta [--key=val ...] <uid>\n";
         return 1;
@@ -847,7 +847,8 @@ int Cli::cmdTag(int argc, char** argv) {
         std::cerr << "tag <op> <uid>\n";
         return 1;
     }
-    uid = resolveUid(uid);
+    // folders are items with metadata: directories are taggable too
+    uid = resolveItemUid(uid);
     Json meta = api_->itemMeta(volume_, uid);
     Json tags = meta.get("tags");
     std::vector<std::string> current;
@@ -1430,8 +1431,26 @@ int Cli::cmdMkdir(int argc, char** argv) {
     if (parent == "0" && args.size() > 1 && args[1].rfind("--", 0) != 0) {
         parent = args[1];
     }
+    std::string name = args[0];
+    // a path creates the last component under the existing parent path
+    // (an item name containing '/' would be unreachable through the
+    // path-addressed commands and the FUSE mount)
+    auto slash = name.rfind('/');
+    if (slash != std::string::npos) {
+        if (parent != "0") {
+            std::cerr << "mkdir: combine a path with --parent\n";
+            return 1;
+        }
+        std::string dir = name.substr(0, slash);
+        name = name.substr(slash + 1);
+        if (name.empty() || dir.empty()) {
+            std::cerr << "mkdir: invalid path: " << args[0] << "\n";
+            return 1;
+        }
+        parent = resolveItemUid(dir);  // must exist
+    }
     if (parent != "0") parent = resolveItemUid(parent);
-    Json meta = api_->itemMkdir(volume_, args[0], parent);
+    Json meta = api_->itemMkdir(volume_, name, parent);
     std::cout << "folder created, uid=" << meta.get("uid").asString() << "\n";
     return 0;
 }

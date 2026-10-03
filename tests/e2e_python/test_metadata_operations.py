@@ -611,6 +611,57 @@ def test_tag_removal_and_clear(harness):
     return True
 
 
+def test_tag_directory(harness):
+    """Directories are items with metadata: they can be tagged, and
+    the .tags tree lists their contents."""
+    print("\n=== Testing Directory Tagging ===")
+
+    volume = "tag_dir_test"
+    harness.create_volume(volume)
+
+    # a folder with a file inside
+    assert harness.run_cli(
+        ["--volume", volume, "mkdir", "docs"]).returncode == 0
+    doc = os.path.join(harness.temp_dir, "paper.txt")
+    with open(doc, "w") as f:
+        f.write("dir tag test")
+    result = harness.run_cli(
+        ["--volume", volume, "put", doc, "paper.txt", "--parent", "docs"])
+    assert result.returncode == 0, f"put into folder failed: {result.stderr}"
+
+    # tag the DIRECTORY by name
+    result = harness.run_cli(["--volume", volume, "tag", "+research", "docs"])
+    assert result.returncode == 0, f"tag folder failed: {result.stderr}"
+    assert "research" in result.stdout, f"tag output: {result.stdout!r}"
+    print("  ✓ directory tagged by name")
+
+    # folder metadata by name works too
+    result = harness.run_cli(
+        ["--volume", volume, "meta", "--description=thesis", "docs"])
+    assert result.returncode == 0, f"meta on folder failed: {result.stderr}"
+    print("  ✓ folder metadata set")
+
+    # the .tags tree lists the folder, and the folder's CONTENTS are
+    # listable through the tag view
+    result = harness.run_cli(["--volume", volume, "ls", ".tags/research"])
+    assert "docs" in result.stdout, f".tags listing: {result.stdout!r}"
+    result = harness.run_cli(
+        ["--volume", volume, "ls", ".tags/research/docs"])
+    assert "paper.txt" in result.stdout, \
+        f"tagged folder contents: {result.stdout!r}"
+    print("  ✓ .tags shows the folder and its contents")
+
+    # find by tag returns the folder; untag works on folders too
+    result = harness.run_cli(["--volume", volume, "find", "tags:research"])
+    assert "docs" in result.stdout, f"find by tag: {result.stdout!r}"
+    result = harness.run_cli(["--volume", volume, "tag", "-research", "docs"])
+    assert result.returncode == 0 and "research" not in result.stdout, \
+        f"untag folder: {result.stdout!r}"
+    print("  ✓ find-by-tag and untag work on folders")
+
+    return True
+
+
 # ============================================================================
 # Parent Folder Operations Tests
 # ============================================================================
@@ -782,6 +833,7 @@ def run_tests():
         # Tag Tests
         ("Tag Operations", test_tag_operations),
         ("Tag Removal and Clear", test_tag_removal_and_clear),
+        ("Directory Tagging", test_tag_directory),
         
         # Parent Folder Tests
         ("Parent Flag with put", test_parent_folder_with_put),

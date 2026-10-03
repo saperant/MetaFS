@@ -355,9 +355,50 @@ std::vector<std::string> TagViews::tagDirEntries(
         if (seen.insert(name).second) out.push_back(name);
     };
     std::vector<Json> tagged = taggedItems(api, volume_);
+    std::set<std::string> allTags;
+    for (const auto& item : tagged)
+        for (const auto& t : tagsOf(item)) allTags.insert(t);
+    auto tagExists = [&](const std::string& t) {
+        auto it = allTags.lower_bound(t);
+        if (it == allTags.end()) return false;
+        if (it->compare(0, t.size(), t) != 0) return false;
+        return it->size() == t.size() || (*it)[t.size()] == '/';
+    };
     // the tag prefix this directory represents ("" for ".tags" itself)
     std::string prefix =
         segs.size() > 1 ? joinSegments(segs, 1, segs.size() - 1) : "";
+    // A path below a tag can name a tagged folder item: its real
+    // children are the entries. Same precedence as resolveTags — the
+    // tag hierarchy (a full prefix that is a tag) wins over item
+    // names — so only paths that are NOT tag prefixes resolve here.
+    if (segs.size() > 2 && !tagExists(prefix)) {
+        for (size_t k = segs.size() - 2; k >= 1; --k) {
+            std::string tag = joinSegments(segs, 1, k);
+            if (!tagExists(tag)) continue;
+            std::vector<Json> items;
+            for (const auto& item : tagged)
+                for (const auto& t : tagsOf(item)) {
+                    if (t == tag) {
+                        items.push_back(item);
+                        break;
+                    }
+                }
+            try {
+                Json dirItem =
+                    resolveNameUnderTag(items, segs, k + 1, api, volume_);
+                if (dirItem.get("type").asString() == "folder") {
+                    Json kids =
+                        api.itemList(volume_, dirItem.get("uid").asString());
+                    for (const auto& kid : kids.array())
+                        add(kid.get("name").asString());
+                }
+                return out;
+            } catch (const Error& e) {
+                if (e.code() != Errc::NoEntry) throw;
+                // no such item under this tag: try a shorter tag prefix
+            }
+        }
+    }
     // deeper tags show up as sub-directories
     std::set<std::string> childDirs;
     for (const auto& item : tagged) {
