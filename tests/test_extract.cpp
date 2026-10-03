@@ -3,6 +3,7 @@
 #include "accessapi/LocalAccessApi.hpp"
 #include "adapters/extractors/BuiltInAudioFormats.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/geo/GeonamesLookup.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "core/entities/Item.hpp"
@@ -167,6 +168,150 @@ std::vector<uint8_t> exifJpegBytes(int width, int height, int orientation,
     d.push_back(0x01); d.push_back(0x11); d.push_back(0x00);
     d.push_back(0xFF); d.push_back(0xD9);
     return d;
+}
+
+// A PNG carrying tEXt chunks (Title, Author, Description); CRCs are
+// zeroed (the extractor does not check them).
+std::vector<uint8_t> pngTextBytes(int width, int height) {
+    std::vector<uint8_t> d{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    auto push = [&](const std::string& s) {
+        for (char c : s) d.push_back(static_cast<uint8_t>(c));
+    };
+    auto chunk = [&](const std::string& type, const std::string& data) {
+        uint32_t len = static_cast<uint32_t>(data.size());
+        d.push_back(static_cast<uint8_t>((len >> 24) & 0xFF));
+        d.push_back(static_cast<uint8_t>((len >> 16) & 0xFF));
+        d.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+        d.push_back(static_cast<uint8_t>(len & 0xFF));
+        push(type);
+        push(data);
+        for (int i = 0; i < 4; ++i) d.push_back(0);  // CRC
+    };
+    std::string ihdr;
+    auto be32 = [&](std::string& out, int v) {
+        for (int i = 3; i >= 0; --i)
+            out.push_back(static_cast<char>((v >> (i * 8)) & 0xFF));
+    };
+    be32(ihdr, width);
+    be32(ihdr, height);
+    ihdr.push_back(8);   // bit depth
+    ihdr.push_back(6);   // color type
+    ihdr.push_back(0);   // compression
+    ihdr.push_back(0);   // filter
+    ihdr.push_back(0);   // interlace
+    chunk("IHDR", ihdr);
+    auto kv = [](const std::string& k, const std::string& v) {
+        std::string out = k;
+        out.push_back('\0');
+        out += v;
+        return out;
+    };
+    chunk("tEXt", kv("Title", "Summer party"));
+    chunk("tEXt", kv("Author", "Jane Doe"));
+    chunk("tEXt", kv("Description", "Photos from the trip"));
+    chunk("tEXt", kv("Comment", "ignored keyword"));
+    chunk("IEND", "");
+    return d;
+}
+
+// A JPEG carrying an XMP APP1 segment with Dublin Core fields.
+std::vector<uint8_t> xmpJpegBytes() {
+    std::string xmp =
+        "<?xpacket begin='' id=''?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
+        "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+        "<rdf:Description rdf:about=''>"
+        "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Trip 2026</rdf:li></rdf:Alt></dc:title>"
+        "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Road &amp; train</rdf:li></rdf:Alt></dc:description>"
+        "<dc:creator><rdf:Seq><rdf:li>Jane Doe</rdf:li></rdf:Seq></dc:creator>"
+        "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end='w'?>";
+    std::vector<uint8_t> d{0xFF, 0xD8};
+    // the namespace is NUL-terminated in the segment
+    std::string ns = "http://ns.adobe.com/xap/1.0/";
+    ns.push_back('\0');
+    size_t segLen = ns.size() + xmp.size() + 2;
+    d.push_back(0xFF);
+    d.push_back(0xE1);
+    d.push_back(static_cast<uint8_t>((segLen >> 8) & 0xFF));
+    d.push_back(static_cast<uint8_t>(segLen & 0xFF));
+    for (char c : ns) d.push_back(static_cast<uint8_t>(c));
+    for (char c : xmp) d.push_back(static_cast<uint8_t>(c));
+    // SOF0 so the dimension parser accepts the file
+    d.push_back(0xFF); d.push_back(0xC0);
+    d.push_back(0x00); d.push_back(0x0B);
+    d.push_back(0x08);
+    d.push_back(0x00); d.push_back(0xF0);
+    d.push_back(0x01); d.push_back(0x40);
+    d.push_back(0x01);
+    d.push_back(0x01); d.push_back(0x11); d.push_back(0x00);
+    d.push_back(0xFF); d.push_back(0xD9);
+    return d;
+}
+
+// A minimal MP4: ftyp + moov{mvhd (10 s at 600 Hz), trak{tkhd 1280x720}}.
+std::vector<uint8_t> mp4Bytes() {
+    std::vector<uint8_t> out;
+    auto be32 = [&](std::vector<uint8_t>& v, uint32_t val) {
+        for (int i = 3; i >= 0; --i)
+            v.push_back(static_cast<uint8_t>((val >> (i * 8)) & 0xFF));
+    };
+    auto box = [&](const char* type, const std::vector<uint8_t>& body) {
+        be32(out, 8 + static_cast<uint32_t>(body.size()));
+        for (int i = 0; i < 4; ++i)
+            out.push_back(static_cast<uint8_t>(type[i]));
+        out.insert(out.end(), body.begin(), body.end());
+    };
+
+    // tkhd (v0 body): fixed layout, width/height as 16.16 fixed point
+    std::vector<uint8_t> tkhd;
+    auto tpush = [&](size_t n) {
+        for (size_t i = 0; i < n; ++i) tkhd.push_back(0);
+    };
+    tkhd.push_back(0);  // version + flags
+    tpush(3);
+    be32(tkhd, 0);      // creation
+    be32(tkhd, 0);      // modification
+    be32(tkhd, 1);      // track id
+    be32(tkhd, 0);      // reserved
+    be32(tkhd, 6000);   // duration
+    tpush(8 + 2 + 2 + 2 + 2 + 36);
+    be32(tkhd, 1280u << 16);  // width
+    be32(tkhd, 720u << 16);   // height
+
+    // mvhd (v0 body): creation in QuickTime epoch seconds
+    std::vector<uint8_t> mvhd;
+    auto vpush = [&](size_t n) {
+        for (size_t i = 0; i < n; ++i) mvhd.push_back(0);
+    };
+    mvhd.push_back(0);  // version + flags
+    vpush(3);
+    be32(mvhd, 4000000000u);  // creation
+    be32(mvhd, 4000000000u);  // modification
+    be32(mvhd, 600);          // timescale
+    be32(mvhd, 6000);         // duration -> 10 s
+    vpush(80 - 20);
+
+    // ftyp
+    std::vector<uint8_t> ftyp;
+    for (char c : std::string("isom"))
+        ftyp.push_back(static_cast<uint8_t>(c));
+    for (int i = 0; i < 4; ++i) ftyp.push_back(0);
+    for (char c : std::string("iso2"))
+        ftyp.push_back(static_cast<uint8_t>(c));
+    box("ftyp", ftyp);
+
+    // moov = mvhd + trak{tkhd}; the swap lets box() build into a
+    // temporary buffer
+    std::vector<uint8_t> moovBody;
+    std::swap(out, moovBody);
+    box("mvhd", mvhd);
+    std::vector<uint8_t> trakBody;
+    std::swap(out, trakBody);
+    box("tkhd", tkhd);
+    std::swap(out, trakBody);
+    box("trak", trakBody);
+    std::swap(out, moovBody);
+    box("moov", moovBody);
+    return out;
 }
 
 // A JPEG with full EXIF: IFD0 (Make/Model/Software/Orientation, Exif
@@ -557,6 +702,7 @@ TEST(image_exif_absent_still_dims) {
 
 TEST(image_exif_make_model_gps_and_location) {
     Fixture f;
+    f.extraction->setGeoLookup(geo::makeGeonamesLookup(""));
     std::vector<uint8_t> img = fullExifJpegBytes();
     Json meta = f.put("photo.jpg", img, "image/jpeg");
     CHECK_EQ(meta.getPath("image.make").asString(""),
@@ -584,6 +730,56 @@ TEST(image_exif_make_model_gps_and_location) {
     CHECK_EQ(meta.getPath("location.lat").asNumber(-1000), lat);
     CHECK_EQ(meta.getPath("location.long").asNumber(-1000), lon);
     CHECK_EQ(meta.getPath("location.elevation").asNumber(0), 156.0);
+    // reverse geocoding: the Vienna coordinates resolve to the city
+    CHECK_EQ(meta.getPath("location.city").asString(""), std::string("Vienna"));
+    CHECK_EQ(meta.getPath("location.country").asString(""), std::string("AT"));
+}
+
+TEST(image_png_text_chunks) {
+    Fixture f;
+    std::vector<uint8_t> img = pngTextBytes(320, 240);
+    Json meta = f.put("art.png", img, "image/png");
+    CHECK_EQ(meta.getPath("image.width").asInt(0), int64_t(320));
+    CHECK_EQ(meta.getPath("image.title").asString(""), std::string("Summer party"));
+    CHECK_EQ(meta.getPath("image.artist").asString(""), std::string("Jane Doe"));
+    CHECK_EQ(meta.getPath("image.description").asString(""),
+             std::string("Photos from the trip"));
+    // the Comment keyword has no mapping
+    CHECK(!meta.getPath("image.comment").isString());
+}
+
+TEST(image_jpeg_xmp) {
+    Fixture f;
+    std::vector<uint8_t> img = xmpJpegBytes();
+    Json meta = f.put("trip.jpg", img, "image/jpeg");
+    CHECK_EQ(meta.getPath("image.title").asString(""), std::string("Trip 2026"));
+    CHECK_EQ(meta.getPath("image.description").asString(""),
+             std::string("Road & train"));  // XML entities unescaped
+    CHECK_EQ(meta.getPath("image.artist").asString(""), std::string("Jane Doe"));
+}
+
+TEST(video_mp4_duration_and_dims) {
+    Fixture f;
+    auto ex = extract::makeVideoExtractor();
+    CHECK(ex->applies("video/mp4"));
+    CHECK(ex->applies("video/quicktime"));
+    CHECK(!ex->applies("video/webm"));
+    std::vector<uint8_t> mp4 = mp4Bytes();
+    Json patch = ex->extract(mp4.data(), mp4.size(), "video/mp4");
+    CHECK_EQ(patch.get("duration").asNumber(0), 10.0);
+    CHECK_EQ(patch.get("width").asNumber(0), 1280.0);
+    CHECK_EQ(patch.get("height").asNumber(0), 720.0);
+    // creation 4000000000 (QuickTime epoch) -> 1917155200 epoch seconds
+    CHECK_EQ(patch.get("mtime").asNumber(0), 1917155200.0);
+
+    // junk content: empty patch, no throw
+    std::vector<uint8_t> junk{0x00, 0x01, 0x02, 0x03};
+    CHECK_EQ(ex->extract(junk.data(), junk.size(), "video/mp4").size(), size_t(0));
+
+    // and through the full write path
+    Json meta = f.put("clip.mp4", mp4, "video/mp4");
+    CHECK_EQ(meta.getPath("video.duration").asNumber(0), 10.0);
+    CHECK_EQ(meta.getPath("video.width").asNumber(0), 1280.0);
 }
 
 TEST(extractor_command_plugin) {

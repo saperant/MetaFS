@@ -226,6 +226,7 @@ AccessService::AccessService(std::shared_ptr<db::ItemRepository> items,
 void AccessService::setExtractionService(
     std::shared_ptr<ExtractionService> extraction) {
     extraction_ = std::move(extraction);
+    if (extraction_ && geo_) extraction_->setGeoLookup(geo_);
 }
 
 void AccessService::setArchiveService(
@@ -339,6 +340,9 @@ Json AccessService::triggersReport() const {
 }
 
 void AccessService::setGeoLookup(std::shared_ptr<geo::GeoLookup> geo) {
+    // the extraction service reverse-geocodes EXIF GPS into
+    // location.city/country: share the lookup
+    if (extraction_) extraction_->setGeoLookup(geo);
     geo_ = std::move(geo);
 }
 

@@ -190,6 +190,7 @@ public:
         patch.set("megapixels",
                   (static_cast<double>(w) * static_cast<double>(h)) / 1000000.0);
         if (mime == "image/jpeg") jpegExif(data, size, patch);
+        if (mime == "image/png") pngText(data, size, patch);
         return patch;
     }
 
@@ -241,15 +242,112 @@ private:
             if (marker == 0xD9) return;
             size_t len = (size_t(d[pos + 2]) << 8) | size_t(d[pos + 3]);
             if (len < 2 || pos + 2 + len > n) return;
-            if (marker == 0xE1 && pos + 4 + 6 <= n && len >= 8 &&
-                std::memcmp(d + pos + 4, "Exif\0\0", 6) == 0) {
+            if (marker == 0xDA) return;  // SOS: image data follows
+            if (marker == 0xE1 && pos + 4 + 6 <= n && len >= 8) {
                 size_t payload = len - 2;
                 if (pos + 4 + payload > n) payload = n - (pos + 4);
-                parseExif(d + pos + 10, payload - 6, patch);
-                return;
+                if (std::memcmp(d + pos + 4, "Exif\0\0", 6) == 0) {
+                    if (payload > 6) parseExif(d + pos + 10, payload - 6, patch);
+                } else if (std::memcmp(d + pos + 4,
+                                       "http://ns.adobe.com/xap/1.0/\0", 29) ==
+                           0) {
+                    jpegXmp(d + pos + 4 + 29, payload - 29, patch);
+                }
             }
             pos += 2 + len;
         }
+    }
+
+    // PNG tEXt chunks (RFC 2083): keyword\0text. The standard keywords
+    // map to the same image.* keys the EXIF side uses.
+    static void pngText(const uint8_t* d, size_t n, Json& patch) {
+        if (n < 8) return;
+        size_t pos = 8;  // signature
+        while (pos + 8 <= n) {
+            uint32_t len = (uint32_t(d[pos]) << 24) | (uint32_t(d[pos + 1]) << 16) |
+                           (uint32_t(d[pos + 2]) << 8) | uint32_t(d[pos + 3]);
+            const uint8_t* type = d + pos + 4;
+            if (pos + 8 + len > n) return;
+            if (std::memcmp(type, "tEXt", 4) == 0) {
+                const uint8_t* chunk = d + pos + 8;
+                const uint8_t* nul =
+                    static_cast<const uint8_t*>(std::memchr(chunk, 0, len));
+                if (nul && nul > chunk) {
+                    std::string key(reinterpret_cast<const char*>(chunk),
+                                    static_cast<size_t>(nul - chunk));
+                    std::string val(reinterpret_cast<const char*>(nul + 1),
+                                    len - static_cast<size_t>(nul - chunk) - 1);
+                    if (key == "Title") patch.set("title", val);
+                    else if (key == "Author") patch.set("artist", val);
+                    else if (key == "Description")
+                        patch.set("description", val);
+                    else if (key == "Copyright") patch.set("copyright", val);
+                    else if (key == "Software") patch.set("software", val);
+                }
+            } else if (std::memcmp(type, "IEND", 4) == 0) {
+                return;
+            }
+            pos += 8 + len + 4;  // header + data + CRC
+        }
+    }
+
+    // The first rdf:li value inside an XMP element, e.g.
+    // <dc:title><rdf:Alt><rdf:li xml:lang="x-default">V</rdf:li>
+    static std::string xmpValue(const std::string& xml, const char* tag) {
+        std::string open = std::string("<") + tag;
+        size_t e = xml.find(open);
+        if (e == std::string::npos) return "";
+        size_t li = xml.find("<rdf:li", e);
+        size_t close = xml.find(std::string("</") + tag + ">", e);
+        if (close == std::string::npos) return "";
+        if (li == std::string::npos || li > close) {
+            // plain element content: <tag>value</tag>
+            size_t gt = xml.find('>', e);
+            if (gt == std::string::npos || gt > close) return "";
+            std::string v = xml.substr(gt + 1, close - gt - 1);
+            return v;
+        }
+        size_t liGt = xml.find('>', li);
+        if (liGt == std::string::npos || liGt > close) return "";
+        size_t liEnd = xml.find("</rdf:li>", liGt);
+        if (liEnd == std::string::npos || liEnd > close) return "";
+        std::string v = xml.substr(liGt + 1, liEnd - liGt - 1);
+        return v;
+    }
+
+    static std::string xmlUnescape(std::string s) {
+        auto rep = [&](const std::string& a, const std::string& b) {
+            size_t p;
+            while ((p = s.find(a)) != std::string::npos) s.replace(p, a.size(), b);
+        };
+        rep("&amp;", "&");
+        rep("&lt;", "<");
+        rep("&gt;", ">");
+        rep("&quot;", "\"");
+        rep("&apos;", "'");
+        return s;
+    }
+
+    static std::string trimmed(std::string s) {
+        size_t b = s.find_first_not_of(" \t\r\n");
+        if (b == std::string::npos) return "";
+        size_t e = s.find_last_not_of(" \t\r\n");
+        return s.substr(b, e - b + 1);
+    }
+
+    // XMP (APP1 "http://ns.adobe.com/xap/1.0/"): the common Dublin Core
+    // fields. A full RDF/XML parser is not worth the weight here.
+    static void jpegXmp(const uint8_t* d, size_t n, Json& patch) {
+        std::string xml(reinterpret_cast<const char*>(d), n);
+        std::string v;
+        v = trimmed(xmlUnescape(xmpValue(xml, "dc:title")));
+        if (!v.empty()) patch.set("title", v);
+        v = trimmed(xmlUnescape(xmpValue(xml, "dc:description")));
+        if (!v.empty()) patch.set("description", v);
+        v = trimmed(xmlUnescape(xmpValue(xml, "dc:creator")));
+        if (!v.empty()) patch.set("artist", v);
+        v = trimmed(xmlUnescape(xmpValue(xml, "xmp:CreatorTool")));
+        if (!v.empty()) patch.set("creator_tool", v);
     }
 
     // EXIF value types: element size in bytes by field type
@@ -329,6 +427,8 @@ private:
                     patch.set("model", exifAscii(v, cnt));
                 else if (tag == 0x0131 && type == 2)
                     patch.set("software", exifAscii(v, cnt));
+                else if (tag == 0x013B && type == 2)
+                    patch.set("artist", exifAscii(v, cnt));
                 else if (tag == 0x0112 && type == 3)
                     patch.set("orientation", exifShort(v, le));
                 else if (tag == 0x8769 && type == 4)
@@ -451,6 +551,117 @@ private:
             pos += 2 + len;
         }
         return false;
+    }
+};
+
+// MP4/MOV: an ISO base media box walk down to moov/mvhd (duration)
+// and the trak/tkhd (display dimensions). Only the two useful boxes
+// are read; unknown boxes are skipped by size.
+class VideoExtractor : public Extractor {
+public:
+    std::string name() const override { return "video"; }
+
+    bool applies(const std::string& mime) const override {
+        return mime == "video/mp4" || mime == "video/quicktime";
+    }
+
+    Json extract(const uint8_t* data, size_t size,
+                 const std::string& mime) const override {
+        (void)mime;
+        Json patch = Json::makeObject();
+        if (size < 12) return patch;
+        if (std::memcmp(data + 4, "ftyp", 4) != 0 &&
+            std::memcmp(data + 4, "moov", 4) != 0)
+            return patch;
+        walkBoxes(data, size, 0, size, patch);
+        return patch;
+    }
+
+private:
+    static uint32_t rdBE32(const uint8_t* p) {
+        return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) |
+               (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+    }
+
+    static uint64_t rdBE64(const uint8_t* p) {
+        uint64_t hi = rdBE32(p);
+        uint64_t lo = rdBE32(p + 4);
+        return (hi << 32) | lo;
+    }
+
+    static void walkBoxes(const uint8_t* d, size_t n, size_t start,
+                          size_t end, Json& patch) {
+        size_t pos = start;
+        while (pos + 8 <= end && pos + 8 <= n) {
+            uint64_t size = rdBE32(d + pos);
+            size_t hdr = 8;
+            if (size == 1) {
+                if (pos + 16 > end) return;
+                size = rdBE64(d + pos + 8);
+                hdr = 16;
+            } else if (size == 0) {
+                size = end - pos;
+            }
+            if (size < hdr || pos + size > end) return;
+            const uint8_t* type = d + pos + 4;
+            size_t body = pos + hdr;
+            if (std::memcmp(type, "moov", 4) == 0 ||
+                std::memcmp(type, "trak", 4) == 0 ||
+                std::memcmp(type, "mdia", 4) == 0 ||
+                std::memcmp(type, "minf", 4) == 0)
+                walkBoxes(d, n, body, pos + static_cast<size_t>(size), patch);
+            else if (std::memcmp(type, "mvhd", 4) == 0)
+                mvhd(d, n, body, pos + static_cast<size_t>(size), patch);
+            else if (std::memcmp(type, "tkhd", 4) == 0)
+                tkhd(d, n, body, pos + static_cast<size_t>(size), patch);
+            pos += static_cast<size_t>(size);
+        }
+    }
+
+    static void mvhd(const uint8_t* d, size_t n, size_t body, size_t end,
+                     Json& patch) {
+        if (body >= end || body + 4 > n) return;
+        uint8_t version = d[body];
+        uint64_t timescale = 0, duration = 0, creation = 0;
+        if (version == 0) {
+            if (body + 20 > end || body + 20 > n) return;
+            creation = rdBE32(d + body + 4);
+            timescale = rdBE32(d + body + 12);
+            duration = rdBE32(d + body + 16);
+        } else {
+            if (body + 32 > end || body + 32 > n) return;
+            creation = rdBE64(d + body + 4);
+            timescale = rdBE32(d + body + 20);
+            duration = rdBE64(d + body + 24);
+        }
+        if (timescale > 0 && duration > 0)
+            patch.set("duration",
+                      static_cast<double>(duration) /
+                          static_cast<double>(timescale));
+        // seconds since 1904-01-01 (the QuickTime epoch)
+        if (creation > 0) {
+            int64_t epoch = static_cast<int64_t>(creation) - 2082844800;
+            if (epoch > 0)
+                patch.set("mtime", static_cast<double>(epoch));
+        }
+    }
+
+    static void tkhd(const uint8_t* d, size_t n, size_t body, size_t end,
+                     Json& patch) {
+        if (body >= end || body + 4 > n) return;
+        uint8_t version = d[body];
+        // fixed offsets to the 16.16 display width/height: body layout
+        // is version/flags, creation, modification, track id, reserved,
+        // duration, reserved, layer, group, volume, reserved, matrix
+        size_t off = version == 0 ? 76 : 84;
+        if (body + off + 8 > end || body + off + 8 > n) return;
+        double w = static_cast<double>(rdBE32(d + body + off)) / 65536.0;
+        double h = static_cast<double>(rdBE32(d + body + off + 4)) / 65536.0;
+        // the first track with nonzero dimensions is the video track
+        if (w > 0 && h > 0 && !patch.contains("width")) {
+            patch.set("width", w);
+            patch.set("height", h);
+        }
     }
 };
 
@@ -731,9 +942,13 @@ std::shared_ptr<Extractor> makePdfExtractor() {
     return std::make_shared<PdfExtractor>();
 }
 
+std::shared_ptr<Extractor> makeVideoExtractor() {
+    return std::make_shared<VideoExtractor>();
+}
+
 std::vector<std::shared_ptr<Extractor>> makeBuiltInExtractors() {
     return {makeTextExtractor(), makeHtmlExtractor(), makeImageExtractor(),
-            makeAudioExtractor(), makePdfExtractor()};
+            makeVideoExtractor(), makeAudioExtractor(), makePdfExtractor()};
 }
 
 CommandExtractor::CommandExtractor(std::string name,

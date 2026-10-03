@@ -5,6 +5,7 @@
 #include "core/entities/Json.hpp"
 #include "core/ports/db/ItemRepository.hpp"
 #include "core/ports/extract/Extractor.hpp"
+#include "core/ports/geo/GeoLookup.hpp"
 #include "core/ports/storage/Storage.hpp"
 
 #include <memory>
@@ -25,6 +26,11 @@ public:
 
     void registerExtractor(std::shared_ptr<extract::Extractor> ex);
 
+    // Optional place lookup: when EXIF GPS coordinates surface as
+    // location.*, the nearest known city fills location.city/country
+    // (spec semantics 2.1.1: GPS coordinate to location name).
+    void setGeoLookup(std::shared_ptr<geo::GeoLookup> geo);
+
     // Run all applicable extractors on the item and merge the patches into
     // its metadata under each extractor's namespace (ex.name.*); manually
     // set metadata elsewhere survives. Returns the number of keys changed.
@@ -43,6 +49,7 @@ public:
 private:
     std::shared_ptr<db::ItemRepository> items_;
     std::shared_ptr<storage::Storage> storage_;
+    std::shared_ptr<geo::GeoLookup> geo_;
     std::vector<std::shared_ptr<extract::Extractor>> extractors_;
 };
 

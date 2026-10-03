@@ -19,6 +19,7 @@ public:
     explicit GeonamesLookup(const std::string& path);
     bool resolve(const std::string& city, const std::string& country,
                  Place& out) override;
+    bool nearest(double lat, double lon, Place& out) override;
 
 private:
     void load();

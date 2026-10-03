@@ -13,6 +13,10 @@ void ExtractionService::registerExtractor(
     extractors_.push_back(std::move(ex));
 }
 
+void ExtractionService::setGeoLookup(std::shared_ptr<geo::GeoLookup> geo) {
+    geo_ = std::move(geo);
+}
+
 int ExtractionService::extractItem(const std::string& vol, Item& item) {
     if (item.isFolder() || item.deleted()) return 0;
     std::vector<uint8_t> data;
@@ -50,6 +54,15 @@ int ExtractionService::extractItem(const std::string& vol, Item& item) {
             loc.set("long", gps.get("longitude"));
             if (!gps.get("altitude").isNull())
                 loc.set("elevation", gps.get("altitude"));
+            if (geo_) {
+                geo::Place place;
+                if (geo_->nearest(gps.get("latitude").asNumber(0),
+                                  gps.get("longitude").asNumber(0), place)) {
+                    loc.set("city", place.city);
+                    loc.set("country", place.country);
+                    changed += 2;
+                }
+            }
             meta.set("location", loc);
             changed += 2;
         }

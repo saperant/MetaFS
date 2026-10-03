@@ -79,6 +79,23 @@ TEST(geo_lookup_resolves_cities) {
     CHECK(std::abs(p.lat - 38.901225) < 0.01);
 }
 
+TEST(geo_lookup_nearest_city) {
+    auto lookup = geo::makeGeonamesLookup("");
+    geo::Place p;
+    // Vienna coordinates: the closest fallback city is Vienna/AT
+    CHECK(lookup->nearest(48.2082, 16.3738, p));
+    CHECK_EQ(p.city, std::string("Vienna"));
+    CHECK_EQ(p.country, std::string("AT"));
+    // a few km off New York still finds New York
+    CHECK(lookup->nearest(40.75, -73.99, p));
+    CHECK_EQ(p.city, std::string("New York"));
+    CHECK_EQ(p.country, std::string("US"));
+    // southern hemisphere: Sydney
+    CHECK(lookup->nearest(-33.87, 151.21, p));
+    CHECK_EQ(p.city, std::string("Sydney"));
+    CHECK_EQ(p.country, std::string("AU"));
+}
+
 TEST(geo_lookup_loads_tsv_dump) {
     std::string dir = mkTempDir();
     std::string path = dir + "/cities.txt";

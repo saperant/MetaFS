@@ -16,6 +16,7 @@ namespace extract {
 std::shared_ptr<Extractor> makeTextExtractor();
 std::shared_ptr<Extractor> makeHtmlExtractor();
 std::shared_ptr<Extractor> makeImageExtractor();
+std::shared_ptr<Extractor> makeVideoExtractor();
 std::shared_ptr<Extractor> makeAudioExtractor();
 std::shared_ptr<Extractor> makePdfExtractor();
 

@@ -126,6 +126,39 @@ bool GeonamesLookup::resolve(const std::string& city,
     return false;
 }
 
+bool GeonamesLookup::nearest(double lat, double lon, Place& out) {
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lock(mu);
+    load();
+    if (entries_.empty()) return false;
+    // great-circle distance on a sphere (haversine); the dump's
+    // coordinates are not precise enough to justify anything fancier
+    auto toRad = [](double deg) { return deg * 3.14159265358979 / 180.0; };
+    const double phi1 = toRad(lat), lam1 = toRad(lon);
+    const double best0 = -1.0;
+    double best = best0;
+    const Entry* bestEntry = nullptr;
+    for (const auto& e : entries_) {
+        double dphi = toRad(e.lat) - phi1;
+        double dlam = toRad(e.lon) - lam1;
+        double a = std::sin(dphi / 2) * std::sin(dphi / 2) +
+                   std::cos(phi1) * std::cos(toRad(e.lat)) *
+                       std::sin(dlam / 2) * std::sin(dlam / 2);
+        double d = 2 * std::asin(a < 1.0 ? (a > 0.0 ? std::sqrt(a) : 0.0)
+                                         : 1.0);
+        if (!bestEntry || d < best) {
+            best = d;
+            bestEntry = &e;
+        }
+    }
+    if (!bestEntry) return false;
+    out.city = bestEntry->city;
+    out.country = bestEntry->country;
+    out.lat = bestEntry->lat;
+    out.lon = bestEntry->lon;
+    return true;
+}
+
 std::unique_ptr<GeoLookup> makeGeonamesLookup(const std::string& path) {
     return std::unique_ptr<GeoLookup>(new GeonamesLookup(path));
 }
