@@ -2,6 +2,7 @@
 
 #include "adapters/cli/SmartValues.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
+#include "adapters/geo/NominatimLookup.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "core/entities/Query.hpp"
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <fstream>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 using namespace metafs;
@@ -247,6 +249,63 @@ TEST(geo_cli_location_terms) {
     std::vector<std::string> fts;
     Json combined = termsToQuery({"location:Berlin", "mime:image/jpeg"}, fts);
     CHECK(combined.contains("$and"));
+}
+
+TEST(geo_nominatim_stub_lookup_and_cache) {
+    std::string dir = mkTempDir();
+    std::string stub = dir + "/geocoder.sh";
+    std::string calls = dir + "/calls";
+    {
+        std::ofstream f(stub);
+        f << "#!/bin/sh\n"
+          << "echo x >> " << calls << "\n"
+          << "case \"$1\" in\n"
+          << "  *lat=60.17*) echo '{\"address\":{\"town\":\"Turku\","
+             "\"country_code\":\"FI\"}}' ;;\n"
+          << "  *) echo '{\"address\":{}}' ;;\n"
+          << "esac\n";
+    }
+    ::chmod(stub.c_str(), 0755);
+
+    std::string cachePath = dir + "/geocache.tsv";
+    geo::NominatimLookup lookup(cachePath, "/bin/sh " + stub + " URL");
+    geo::Place p;
+    CHECK(lookup.nearest(60.17, 24.94, p));
+    CHECK_EQ(p.city, std::string("Turku"));
+    CHECK_EQ(p.country, std::string("FI"));
+
+    // the second lookup in the same ~1 km cell comes from the cache:
+    // the stub is not called again
+    CHECK(lookup.nearest(60.1701, 24.9402, p));
+    CHECK_EQ(p.city, std::string("Turku"));
+    std::ifstream in(calls);
+    std::string line;
+    int count = 0;
+    while (std::getline(in, line)) ++count;
+    CHECK_EQ(count, 1);
+
+    // the cache survives a fresh instance (persisted file)
+    geo::NominatimLookup second(cachePath, "/bin/false URL");
+    CHECK(second.nearest(60.17, 24.94, p));
+    CHECK_EQ(p.city, std::string("Turku"));
+
+    // name -> coordinates stays with the local dump
+    CHECK(!lookup.resolve("Turku", "FI", p));
+}
+
+TEST(geo_lookup_chain_falls_back) {
+    std::string dir = mkTempDir();
+    // a remote that always fails, the local fallback table behind it
+    geo::GeoLookupChain chain(
+        std::make_unique<geo::NominatimLookup>(dir + "/geocache.tsv",
+                                                "/bin/false URL"),
+        geo::makeGeonamesLookup(""));
+    geo::Place p;
+    CHECK(chain.nearest(48.2082, 16.3738, p));
+    CHECK_EQ(p.city, std::string("Vienna"));
+    // resolve goes through the chain to the local dump
+    CHECK(chain.resolve("vienna", "AT", p));
+    CHECK(std::abs(p.lat - 48.208174) < 1e-6);
 }
 
 int main() { return metatest::runAll("geo"); }

@@ -9,6 +9,7 @@
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
+#include "adapters/geo/NominatimLookup.hpp"
 #include "adapters/triggers/CommandTriggers.hpp"
 #include "core/usecases/ArchiveService.hpp"
 #include "core/usecases/TriggerService.hpp"
@@ -104,8 +105,7 @@ int main(int argc, char** argv) {
         if (auto zc = metafs::compress::makeZlibCompressor())
             archive->setCompressor(zc);  // marc +z (US-39)
         access->setArchiveService(archive);
-        access->setGeoLookup(
-            metafs::geo::makeGeonamesLookup(root + "/cities500.txt"));
+        access->setGeoLookup(metafs::geo::makeGeoLookup(root));
         auto auth = std::make_shared<metafs::AuthService>(authenticator,
                                                            sqlite, crypto);
         metafs::RpcServer server(access, auth, bind, port);

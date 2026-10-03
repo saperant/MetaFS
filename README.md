@@ -125,6 +125,26 @@ storage lives elsewhere. Manage the mounts with
 `systemctl --user status|restart|stop metafs-fuse.service`
 (or `metafs-fuse@<volume>.service`).
 
+## Location lookup
+
+Photos with GPS EXIF get `location.{lat,long,elevation}` extracted
+automatically, and the closest city is filled in as
+`location.city`/`location.country`:
+
+* **Offline (default)**: a Geonames `cities500.txt` dump at
+  `<storage-root>/cities500.txt` (columns per geonames.org, CC BY 4.0);
+  a small built-in fallback table covers major cities when no dump is
+  installed.
+* **Online**: `METAFS_GEOCODER=nominatim` asks
+  `https://nominatim.openstreetmap.org` (OpenStreetMap reverse
+  geocoding; needs `curl`). Results are cached in
+  `<storage-root>/geocache.tsv` on a ~1 km grid and throttled to one
+  request per second per the Nominatim usage policy — bulk imports make
+  one request per area, not per photo. `METAFS_GEOCODER_CMD` overrides
+  the fetch command (a `URL` token receives the request URL) and
+  `METAFS_GEOCODER_URL` the endpoint (e.g. a self-hosted Nominatim).
+  The local dump stays as the offline fallback.
+
 ## Documentation
 
 * [docs/spec/](docs/spec/) — extracted MetaFS specification (source of truth)

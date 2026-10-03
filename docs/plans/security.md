@@ -19,6 +19,7 @@ milestone.
 | SQL backend connections (PG/MariaDB) | credential leakage | DSN from env/config, never logged; prepared statements |
 | S3 storage | credential leakage | credentials from env/config (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, or profile), never written to metadata |
 | Logs / CLI output | secret leakage | secrets never logged; passwords read via `getpass`-style prompt (no echo) |
+| Reverse geocoding (opt-in) | unwanted outbound traffic, coordinate leakage | offline cities500 dump by default; `METAFS_GEOCODER=nominatim` opts in to HTTPS reverse geocoding that sends only rounded coordinates, 2 s timeout, responses cached on disk (~1 km grid, one request per area), 1 req/s throttle per the Nominatim usage policy |
 
 ## 2. Authorization model (multi-user)
 

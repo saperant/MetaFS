@@ -128,6 +128,7 @@ metafs_warnings(metafs_triggers)
 # Geonames lookup (GeoLookup port: cities500-style TSV dump)
 add_library(metafs_geo
   adapters/geo/GeonamesLookup.cpp
+  adapters/geo/NominatimLookup.cpp
 )
 target_include_directories(metafs_geo PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_geo PUBLIC metafs_core)

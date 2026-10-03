@@ -8,6 +8,7 @@
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
+#include "adapters/geo/NominatimLookup.hpp"
 #include "adapters/triggers/CommandTriggers.hpp"
 #include "core/usecases/ArchiveService.hpp"
 #include "core/usecases/TriggerService.hpp"
@@ -92,10 +93,10 @@ LocalAccessApi::LocalAccessApi(Options opts) {
         thumbs->setPosterProvider(pp);
     access_->setThumbService(thumbs);
     // Location lookup (spec quickreference "Location/GPS"): a cities500
-    // dump at <root>/cities500.txt when present, built-in fallback cities
-    // otherwise.
-    access_->setGeoLookup(geo::makeGeonamesLookup(storageRoot_ +
-                                                  "/cities500.txt"));
+    // dump at <root>/cities500.txt when present, built-in fallback
+    // cities otherwise. METAFS_GEOCODER=nominatim switches to online
+    // reverse geocoding (cached, local dump still the fallback).
+    access_->setGeoLookup(geo::makeGeoLookup(storageRoot_));
     // Generalized trigger system (spec programming guide 1.1):
     // external-command plugins from <root>/triggers.json.
     auto triggers = std::make_shared<TriggerService>();
