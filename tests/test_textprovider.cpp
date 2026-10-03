@@ -314,6 +314,36 @@ TEST(builtin_office_provider_indexes_docx_fts) {
              static_cast<size_t>(0));
 }
 
+TEST(builtin_office_provider_whole_families) {
+    // the whole OOXML/ODF families are indexed: macro-enabled files,
+    // templates, drawings, formulas; the Base database (binary
+    // content) stays metadata-only
+    ::setenv("METAFS_UNZIP", "cat %f", 1);
+    auto tp = extract::officeTextProvider();
+    ::unsetenv("METAFS_UNZIP");
+    CHECK(tp != nullptr);
+    CHECK(tp->applies("application/vnd.openxmlformats-officedocument"
+                     ".wordprocessingml.document.macroEnabled.12"));
+    CHECK(tp->applies("application/vnd.openxmlformats-officedocument"
+                     ".wordprocessingml.template"));
+    CHECK(tp->applies("application/vnd.openxmlformats-officedocument"
+                     ".spreadsheetml.sheet.macroEnabled.12"));
+    CHECK(tp->applies("application/vnd.openxmlformats-officedocument"
+                     ".spreadsheetml.template"));
+    CHECK(tp->applies("application/vnd.openxmlformats-officedocument"
+                     ".presentationml.presentation.macroEnabled.12"));
+    CHECK(tp->applies("application/vnd.openxmlformats-officedocument"
+                     ".presentationml.template"));
+    CHECK(tp->applies("application/vnd.oasis.opendocument.text-template"));
+    CHECK(tp->applies("application/vnd.oasis.opendocument.spreadsheet"));
+    CHECK(tp->applies("application/vnd.oasis.opendocument"
+                     ".presentation-template"));
+    CHECK(tp->applies("application/vnd.oasis.opendocument.graphics"));
+    CHECK(tp->applies("application/vnd.oasis.opendocument.graphics-template"));
+    CHECK(tp->applies("application/vnd.oasis.opendocument.formula"));
+    CHECK(!tp->applies("application/vnd.oasis.opendocument.database"));
+}
+
 }  // namespace
 
 int main() { return metatest::runAll("textprovider"); }

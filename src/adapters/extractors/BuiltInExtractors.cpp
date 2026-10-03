@@ -1218,21 +1218,12 @@ public:
     std::string name() const override { return "doc"; }
 
     bool applies(const std::string& mime) const override {
-        static const char* kMimes[] = {
-            "application/vnd.openxmlformats-officedocument"
-            ".wordprocessingml.document",
-            "application/vnd.openxmlformats-officedocument"
-            ".spreadsheetml.sheet",
-            "application/vnd.openxmlformats-officedocument"
-            ".presentationml.presentation",
-            "application/vnd.oasis.opendocument.text",
-            "application/vnd.oasis.opendocument.spreadsheet",
-            "application/vnd.oasis.opendocument.presentation",
-            "application/epub+zip",
-            "application/epub"};
-        for (const char* m : kMimes)
-            if (mime == m) return true;
-        return false;
+        // all OOXML family members carry docProps/core.xml, all ODF
+        // members meta.xml: the whole format families apply
+        return mime.rfind("application/vnd.openxmlformats-officedocument",
+                          0) == 0 ||
+               mime.rfind("application/vnd.oasis.opendocument", 0) == 0 ||
+               mime == "application/epub+zip" || mime == "application/epub";
     }
 
     Json extract(const uint8_t* data, size_t size,

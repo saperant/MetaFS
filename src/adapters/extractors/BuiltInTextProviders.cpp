@@ -185,15 +185,42 @@ std::shared_ptr<TextProvider> officeTextProvider() {
         const char* members;
     };
     static const Spec kSpecs[] = {
+        // Word (documents, macro-enabled documents, templates)
         {"application/vnd.openxmlformats-officedocument"
          ".wordprocessingml.document", "word/document.xml"},
         {"application/vnd.openxmlformats-officedocument"
+         ".wordprocessingml.document.macroEnabled.12", "word/document.xml"},
+        {"application/vnd.openxmlformats-officedocument"
+         ".wordprocessingml.template", "word/document.xml"},
+        // Excel (shared strings carry the cell text)
+        {"application/vnd.openxmlformats-officedocument"
          ".spreadsheetml.sheet", "xl/sharedStrings.xml"},
         {"application/vnd.openxmlformats-officedocument"
+         ".spreadsheetml.sheet.macroEnabled.12", "xl/sharedStrings.xml"},
+        {"application/vnd.openxmlformats-officedocument"
+         ".spreadsheetml.template", "xl/sharedStrings.xml"},
+        // PowerPoint (slides print in order)
+        {"application/vnd.openxmlformats-officedocument"
          ".presentationml.presentation", "ppt/slides/slide*.xml"},
+        {"application/vnd.openxmlformats-officedocument"
+         ".presentationml.presentation.macroEnabled.12",
+         "ppt/slides/slide*.xml"},
+        {"application/vnd.openxmlformats-officedocument"
+         ".presentationml.template", "ppt/slides/slide*.xml"},
+        // ODF family (content.xml; the Base database carries no
+        // document text, so odb stays metadata-only)
         {"application/vnd.oasis.opendocument.text", "content.xml"},
+        {"application/vnd.oasis.opendocument.text-template", "content.xml"},
         {"application/vnd.oasis.opendocument.spreadsheet", "content.xml"},
+        {"application/vnd.oasis.opendocument.spreadsheet-template",
+         "content.xml"},
         {"application/vnd.oasis.opendocument.presentation", "content.xml"},
+        {"application/vnd.oasis.opendocument.presentation-template",
+         "content.xml"},
+        {"application/vnd.oasis.opendocument.graphics", "content.xml"},
+        {"application/vnd.oasis.opendocument.graphics-template",
+         "content.xml"},
+        {"application/vnd.oasis.opendocument.formula", "content.xml"},
     };
     std::string cmd = envOr("METAFS_UNZIP", "unzip");
     bool fullTemplate = cmd.find("%f") != std::string::npos;

@@ -426,15 +426,41 @@ std::string AccessService::guessMime(const std::string& name) {
     if (ext == "epub") return "application/epub+zip";
     if (ext == "docx") return "application/vnd.openxmlformats-officedocument"
                                ".wordprocessingml.document";
+    if (ext == "docm") return "application/vnd.openxmlformats-officedocument"
+                               ".wordprocessingml.document.macroEnabled.12";
+    if (ext == "dotx") return "application/vnd.openxmlformats-officedocument"
+                               ".wordprocessingml.template";
     if (ext == "xlsx") return "application/vnd.openxmlformats-officedocument"
                                ".spreadsheetml.sheet";
+    if (ext == "xlsm") return "application/vnd.openxmlformats-officedocument"
+                               ".spreadsheetml.sheet.macroEnabled.12";
+    if (ext == "xltx") return "application/vnd.openxmlformats-officedocument"
+                               ".spreadsheetml.template";
     if (ext == "pptx") return "application/vnd.openxmlformats-officedocument"
                                ".presentationml.presentation";
+    if (ext == "pptm") return "application/vnd.openxmlformats-officedocument"
+                               ".presentationml.presentation.macroEnabled.12";
+    if (ext == "potx") return "application/vnd.openxmlformats-officedocument"
+                               ".presentationml.template";
     if (ext == "odt") return "application/vnd.oasis.opendocument.text";
+    if (ext == "ott") return "application/vnd.oasis.opendocument"
+                              ".text-template";
     if (ext == "ods") return "application/vnd.oasis.opendocument"
                               ".spreadsheet";
+    if (ext == "ots") return "application/vnd.oasis.opendocument"
+                              ".spreadsheet-template";
     if (ext == "odp") return "application/vnd.oasis.opendocument"
                               ".presentation";
+    if (ext == "otp") return "application/vnd.oasis.opendocument"
+                              ".presentation-template";
+    if (ext == "odg") return "application/vnd.oasis.opendocument"
+                              ".graphics";
+    if (ext == "otg") return "application/vnd.oasis.opendocument"
+                              ".graphics-template";
+    if (ext == "odf") return "application/vnd.oasis.opendocument"
+                              ".formula";
+    if (ext == "odb") return "application/vnd.oasis.opendocument"
+                              ".database";
     if (ext == "zip") return "application/zip";
     if (ext == "gz") return "application/gzip";
     if (ext == "tar") return "application/x-tar";

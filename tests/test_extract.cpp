@@ -1195,6 +1195,47 @@ TEST(doc_epub_metadata) {
              std::string("Stories & songs"));
     CHECK_EQ(meta.getPath("doc.mtime").asNumber(0), 1718454600.0);
 }
+
+TEST(doc_whole_format_families) {
+    Fixture f;
+    auto ex = extract::makeDocExtractor();
+    // every OOXML member carries docProps/core.xml, every ODF member
+    // meta.xml: the whole families apply (macro-enabled files,
+    // templates, drawings, formulas, Base databases)
+    CHECK(ex->applies("application/vnd.openxmlformats-officedocument"
+                      ".wordprocessingml.document.macroEnabled.12"));
+    CHECK(ex->applies("application/vnd.openxmlformats-officedocument"
+                      ".wordprocessingml.template"));
+    CHECK(ex->applies("application/vnd.openxmlformats-officedocument"
+                      ".spreadsheetml.sheet.macroEnabled.12"));
+    CHECK(ex->applies("application/vnd.openxmlformats-officedocument"
+                      ".presentationml.template"));
+    CHECK(ex->applies("application/vnd.oasis.opendocument.text-template"));
+    CHECK(ex->applies("application/vnd.oasis.opendocument.graphics"));
+    CHECK(ex->applies("application/vnd.oasis.opendocument.formula"));
+    CHECK(ex->applies("application/vnd.oasis.opendocument.database"));
+    // unrelated zips stay out
+    CHECK(!ex->applies("application/zip"));
+
+    // an .xlsm carries the same docProps/core.xml as the .docx builder
+    const char* kXlsm =
+        "application/vnd.openxmlformats-officedocument"
+        ".spreadsheetml.sheet.macroEnabled.12";
+    Json meta = f.put("sheet.xlsm", docxBytes(), kXlsm);
+    CHECK_EQ(meta.getPath("doc.title").asString(""),
+             std::string("Thesis Draft"));
+    CHECK_EQ(meta.getPath("doc.author").asString(""), std::string("Jane Doe"));
+
+    // an ODF template carries the same meta.xml as the .odt builder,
+    // and the extension alone routes it there (guessMime -> extractor)
+    Json meta2 = f.put("draw.otg", odtBytes(), "");
+    CHECK_EQ(meta2.getPath("doc.title").asString(""),
+             std::string("Party Plan"));
+    CHECK_EQ(meta2.getPath("doc.creator_tool").asString(""),
+             std::string("MetaWriter/1.0"));
+    CHECK_EQ(meta2.getPath("doc.keywords").asString(""),
+             std::string("party, summer"));
+}
 #endif  // METAFS_HAVE_ZLIB
 
 TEST(extractor_command_plugin) {
