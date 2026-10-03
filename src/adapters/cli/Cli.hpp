@@ -75,6 +75,20 @@ private:
     int cmdVersion();
     // `hist key [range] [buckets]` and `find -H key:` share this
     int printHistogram(const std::vector<std::string>& args);
+    // Auto-volume: with no --volume and exactly one existing volume,
+    // use it; with none or several, fail with a hint. Volume
+    // management (`volume ...`) never auto-picks.
+    void pickDefaultVolume();
+    // Every command that takes an item accepts a uid as-is; anything
+    // else resolves through the shared view resolver (a real path, a
+    // plain name in the volume root, the .tags tree, view paths), so
+    // `mfs tag +x file.odt` works without looking up uids first.
+    // Files only (get/rm/tag/... reject folders with a clear error).
+    std::string resolveUid(const std::string& arg);
+    // Any real item, folders included: parents, collections, relate
+    // targets, archive contents, triggers.
+    std::string resolveItemUid(const std::string& arg);
+    void resolveUids(std::vector<std::string>& args);
 
     void printItem(const Json& meta, bool longListing, bool json,
                    const std::string& format);

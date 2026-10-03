@@ -796,6 +796,73 @@ def test_version_command(harness):
     print(f"✓ mfs version PASSED: {result.stdout.strip()}")
 
 
+def test_name_and_auto_volume(harness):
+    """Items can be addressed by name or path, and --volume is
+    optional with a single volume."""
+    print("\n=== name/path addressing and auto-volume ===")
+
+    volume = "ux_vol"
+    assert harness.create_volume(volume), "Failed to create volume"
+
+    src = os.path.join(harness.temp_dir, "report.odt")
+    with open(src, "w") as f:
+        f.write("ux test content")
+
+    # put without --volume (single-volume auto-pick)
+    result = subprocess.run(
+        [harness.mfs_cli, "put", src, "report.odt"],
+        env=harness.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, f"put without --volume failed: {result.stderr}"
+
+    # tag by NAME, without --volume and without a uid
+    result = subprocess.run(
+        [harness.mfs_cli, "tag", "+projectX", "report.odt"],
+        env=harness.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, f"tag by name failed: {result.stderr}"
+    assert "projectX" in result.stdout, f"unexpected tag output: {result.stdout}"
+
+    # folder paths resolve too
+    result = subprocess.run(
+        [harness.mfs_cli, "mkdir", "docs"],
+        env=harness.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, f"mkdir failed: {result.stderr}"
+    result = subprocess.run(
+        [harness.mfs_cli, "put", src, "nested.odt", "--parent", "docs"],
+        env=harness.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, f"put --parent by name failed: {result.stderr}"
+    result = subprocess.run(
+        [harness.mfs_cli, "tag", "+inner", "docs/nested.odt"],
+        env=harness.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, f"tag by path failed: {result.stderr}"
+
+    # get by name round-trips
+    out = os.path.join(harness.temp_dir, "back.odt")
+    result = subprocess.run(
+        [harness.mfs_cli, "get", "report.odt", out],
+        env=harness.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, f"get by name failed: {result.stderr}"
+    with open(out) as f:
+        assert f.read() == "ux test content"
+
+    # a second volume turns auto-pick into a clear error
+    assert harness.create_volume("second_vol"), "Failed to create 2nd volume"
+    result = subprocess.run(
+        [harness.mfs_cli, "tag", "+x", "report.odt"],
+        env=harness.env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode != 0, "auto-pick must fail with 2 volumes"
+    assert "--volume" in result.stderr, f"error must hint --volume: {result.stderr}"
+    assert harness.drop_volume("second_vol")
+
+    print("✓ name/path addressing and auto-volume PASSED")
+
+
 # =============================================================================
 # Test Runner
 # =============================================================================
@@ -829,6 +896,9 @@ def run_tests():
 
         # Build version
         ("mfs version", test_version_command),
+
+        # UX: name/path addressing, auto-volume
+        ("name/path addressing + auto-volume", test_name_and_auto_volume),
     ]
     
     passed = 0

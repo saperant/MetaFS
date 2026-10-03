@@ -156,6 +156,10 @@ void Cli::usage() {
         << ")\n\n"
            "usage: mfs [--volume vol] [--remote host:port] [--token tok] "
            "<command> [args]\n\n"
+           "With a single existing volume, --volume is optional. Every\n"
+           "command that takes an item accepts a uid, a name in the\n"
+           "volume root, or a path (real, .tags/..., or a view path)\n"
+           "interchangeably.\n\n"
            "commands:\n"
            "  volume create|list|drop|info <name>   manage volumes (metafs)\n"
            "  volume grant|revoke <name> <user> [--rw] sharing grants\n"
@@ -226,6 +230,57 @@ int Cli::cmdVersion() {
     return 0;
 }
 
+void Cli::pickDefaultVolume() {
+    Json vols = api_->volumesList();
+    if (vols.size() == 1) {
+        volume_ = vols.array()[0].get("name").asString();
+        return;
+    }
+    if (vols.size() == 0)
+        throw Error(Errc::NoVolume,
+                    "no volumes; create one with `mfs volume create <name>`");
+    std::string names;
+    for (const auto& v : vols.array()) {
+        if (!names.empty()) names += ", ";
+        names += v.get("name").asString();
+    }
+    throw Error(Errc::NoVolume,
+                "several volumes exist (" + names +
+                    "); pick one with --volume");
+}
+
+std::string Cli::resolveUid(const std::string& arg) {
+    if (arg == "0") return arg;
+    try {
+        api_->itemMeta(volume_, arg);
+        return arg;  // already a uid
+    } catch (const Error&) {
+    }
+    views::TagViews views(volume_);
+    views::Resolved r = views.resolve(*api_, arg);
+    if (r.uid.empty() || r.isDir)
+        throw Error(Errc::Invalid, arg + " is not a file");
+    return r.uid;
+}
+
+std::string Cli::resolveItemUid(const std::string& arg) {
+    if (arg == "0") return arg;
+    try {
+        api_->itemMeta(volume_, arg);
+        return arg;  // already a uid
+    } catch (const Error&) {
+    }
+    views::TagViews views(volume_);
+    views::Resolved r = views.resolve(*api_, arg);
+    if (r.virtualEntry || r.uid.empty())
+        throw Error(Errc::Invalid, arg + " is not a real item");
+    return r.uid;
+}
+
+void Cli::resolveUids(std::vector<std::string>& args) {
+    for (auto& a : args) a = resolveItemUid(a);
+}
+
 int Cli::run(int argc, char** argv) {
     std::vector<std::string> args = argsToVector(argc, argv, 1);
     volume_ = optValue(args, "--volume");
@@ -238,6 +293,14 @@ int Cli::run(int argc, char** argv) {
     }
     std::string cmd = args.front();
     args.erase(args.begin());
+    // Auto-volume: commands that operate on items work without
+    // --volume when there is exactly one volume (the common
+    // single-volume alpha setup). Volume management, version, and the
+    // network auth commands never auto-pick — in network mode a probe
+    // before `login` would fail with "authentication required".
+    if (volume_.empty() && cmd != "volume" && cmd != "version" &&
+        cmd != "help" && cmd != "login" && cmd != "users")
+        pickDefaultVolume();
     try {
         if (cmd == "volume") {
             std::vector<std::vector<char>> storage;
@@ -729,6 +792,7 @@ int Cli::cmdMeta(int argc, char** argv) {
         else
             uid = a;
     }
+    if (!uid.empty()) uid = resolveUid(uid);
     if (uid.empty()) {
         std::cerr << "meta [--key=val ...] <uid>\n";
         return 1;
@@ -776,6 +840,7 @@ int Cli::cmdTag(int argc, char** argv) {
         std::cerr << "tag <op> <uid>\n";
         return 1;
     }
+    uid = resolveUid(uid);
     Json meta = api_->itemMeta(volume_, uid);
     Json tags = meta.get("tags");
     std::vector<std::string> current;
@@ -826,7 +891,9 @@ int Cli::cmdPut(int argc, char** argv) {
             std::cerr << "put -r <dir> [--parent <uid>]\n";
             return 1;
         }
-        return cmdPutRecursive(args[0], optValue(args, "--parent", "0"));
+        { std::string parent = optValue(args, "--parent", "0");
+          if (parent != "0") parent = resolveItemUid(parent);
+          return cmdPutRecursive(args[0], parent); }
     }
     if (args.empty()) {
         std::cerr << "put <src-path> [name] [--parent <uid>] "
@@ -846,6 +913,7 @@ int Cli::cmdPut(int argc, char** argv) {
     if (parent == "0" && args.size() > 2 && args[2].rfind("--", 0) != 0) {
         parent = args[2];
     }
+    if (parent != "0") parent = resolveItemUid(parent);
     // duplicate-name handling: an existing item with the same name in the
     // same parent would otherwise be superseded silently. Interactive
     // callers get a merge prompt; scripts pass --on-conflict explicitly.
@@ -1052,6 +1120,7 @@ int Cli::cmdSync(int argc, char** argv) {
             return 1;
         }
         std::string parent = optValue(args, "--parent", "0");
+        if (parent != "0") parent = resolveItemUid(parent);
         return syncTree(args[0], parent, true, deleteRemote);
     }
     std::cerr << "sync -r <dir> [--parent <uid>] [--delete]\n";
@@ -1114,13 +1183,13 @@ int Cli::cmdGet(int argc, char** argv) {
             std::cerr << "get -r <uid> <dst-dir>\n";
             return 1;
         }
-        return cmdGetRecursive(args[0], args[1]);
+        return cmdGetRecursive(resolveUid(args[0]), args[1]);
     }
     if (args.size() < 2) {
         std::cerr << "get <uid> <dst-path>\n";
         return 1;
     }
-    api_->itemGet(volume_, args[0], args[1]);
+    api_->itemGet(volume_, resolveUid(args[0]), args[1]);
     std::cout << "fetched " << args[0] << " -> " << args[1] << "\n";
     return 0;
 }
@@ -1131,8 +1200,9 @@ int Cli::cmdRm(int argc, char** argv) {
         std::cerr << "rm <uid>\n";
         return 1;
     }
-    api_->itemRm(volume_, args[0]);
-    std::cout << "moved to trash: " << args[0] << "\n";
+    std::string uid = resolveUid(args[0]);
+    api_->itemRm(volume_, uid);
+    std::cout << "moved to trash: " << uid << "\n";
     return 0;
 }
 
@@ -1152,8 +1222,9 @@ int Cli::cmdUndelete(int argc, char** argv) {
         std::cerr << "undelete <uid>\n";
         return 1;
     }
-    api_->itemUndelete(volume_, args[0]);
-    std::cout << "restored: " << args[0] << "\n";
+    std::string uid = resolveUid(args[0]);
+    api_->itemUndelete(volume_, uid);
+    std::cout << "restored: " << uid << "\n";
     return 0;
 }
 
@@ -1163,8 +1234,9 @@ int Cli::cmdPurge(int argc, char** argv) {
         std::cerr << "purge <uid>\n";
         return 1;
     }
-    api_->itemPurge(volume_, args[0]);
-    std::cout << "purged: " << args[0] << "\n";
+    std::string uid = resolveUid(args[0]);
+    api_->itemPurge(volume_, uid);
+    std::cout << "purged: " << uid << "\n";
     return 0;
 }
 
@@ -1178,7 +1250,8 @@ int Cli::cmdCp(int argc, char** argv) {
     if (parent.empty() && args.size() > 2 && args[2].rfind("--", 0) != 0) {
         parent = args[2];
     }
-    Json meta = api_->itemCopy(volume_, args[0], args[1], parent);
+    if (!parent.empty() && parent != "0") parent = resolveItemUid(parent);
+    Json meta = api_->itemCopy(volume_, resolveUid(args[0]), args[1], parent);
     std::cout << "copied to " << meta.get("name").asString()
               << " uid=" << meta.get("uid").asString() << "\n";
     return 0;
@@ -1208,7 +1281,7 @@ int Cli::cmdVersions(int argc, char** argv) {
         return 1;
     }
     bool json = hasFlag(args, "-j");
-    Json revs = api_->itemVersions(volume_, args[0]);
+    Json revs = api_->itemVersions(volume_, resolveUid(args[0]));
     if (json) {
         printItems(revs, false, true, "");
         return 0;
@@ -1234,8 +1307,9 @@ int Cli::cmdRelate(int argc, char** argv) {
         std::cerr << "relate <uid> <uid>...\n";
         return 1;
     }
-    std::string uid = args[0];
+    std::string uid = resolveItemUid(args[0]);
     std::vector<std::string> targets(args.begin() + 1, args.end());
+    resolveUids(targets);
     api_->itemRelate(volume_, uid, targets);
     std::cout << "related " << targets.size() << " item(s) to " << uid
               << "\n";
@@ -1248,8 +1322,9 @@ int Cli::cmdUnrelate(int argc, char** argv) {
         std::cerr << "unrelate <uid> <uid>...\n";
         return 1;
     }
-    std::string uid = args[0];
+    std::string uid = resolveItemUid(args[0]);
     std::vector<std::string> targets(args.begin() + 1, args.end());
+    resolveUids(targets);
     api_->itemUnrelate(volume_, uid, targets);
     std::cout << "unrelated " << targets.size() << " item(s) from " << uid
               << "\n";
@@ -1264,7 +1339,7 @@ int Cli::cmdRelated(int argc, char** argv) {
     }
     bool json = hasFlag(args, "-j");
     bool longListing = hasFlag(args, "-l");
-    Json items = api_->itemRelated(volume_, args[0]);
+    Json items = api_->itemRelated(volume_, resolveItemUid(args[0]));
     printItems(items, longListing, json, "");
     if (!json) std::cout << "total " << items.size() << " related\n";
     return 0;
@@ -1276,8 +1351,9 @@ int Cli::cmdCollect(int argc, char** argv) {
         std::cerr << "collect <uid> <uid>...\n";
         return 1;
     }
-    std::string uid = args[0];
+    std::string uid = resolveItemUid(args[0]);
     std::vector<std::string> targets(args.begin() + 1, args.end());
+    resolveUids(targets);
     api_->itemCollect(volume_, uid, targets);
     std::cout << "collected " << targets.size() << " item(s) into " << uid
               << "\n";
@@ -1290,8 +1366,9 @@ int Cli::cmdUncollect(int argc, char** argv) {
         std::cerr << "uncollect <uid> <uid>...\n";
         return 1;
     }
-    std::string uid = args[0];
+    std::string uid = resolveItemUid(args[0]);
     std::vector<std::string> targets(args.begin() + 1, args.end());
+    resolveUids(targets);
     api_->itemUncollect(volume_, uid, targets);
     std::cout << "removed " << targets.size() << " item(s) from " << uid
               << "\n";
@@ -1306,7 +1383,7 @@ int Cli::cmdCollection(int argc, char** argv) {
     }
     bool json = hasFlag(args, "-j");
     bool longListing = hasFlag(args, "-l");
-    Json items = api_->itemCollection(volume_, args[0]);
+    Json items = api_->itemCollection(volume_, resolveItemUid(args[0]));
     printItems(items, longListing, json, "");
     if (json) return 0;
     std::cout << "total " << items.size() << " item(s)\n";
@@ -1342,6 +1419,7 @@ int Cli::cmdMkdir(int argc, char** argv) {
     if (parent == "0" && args.size() > 1 && args[1].rfind("--", 0) != 0) {
         parent = args[1];
     }
+    if (parent != "0") parent = resolveItemUid(parent);
     Json meta = api_->itemMkdir(volume_, args[0], parent);
     std::cout << "folder created, uid=" << meta.get("uid").asString() << "\n";
     return 0;
@@ -1372,7 +1450,7 @@ int Cli::cmdExtract(int argc, char** argv) {
             std::cerr << "extract: unknown option " << a << "\n";
             return 1;
         } else {
-            uids.push_back(a);
+            uids.push_back(resolveUid(a));
         }
     }
     if (!all && uids.empty()) {
@@ -1399,7 +1477,7 @@ int Cli::cmdThumb(int argc, char** argv) {
                 std::cerr << "thumb: unknown option " << args[i] << "\n";
                 return 1;
             }
-            uids.push_back(args[i]);
+            uids.push_back(resolveUid(args[i]));
         }
         if (!all && uids.empty()) {
             std::cerr << "thumb --regenerate <uid>... | --all\n";
@@ -1413,7 +1491,7 @@ int Cli::cmdThumb(int argc, char** argv) {
         std::cerr << "thumb <uid> <dst-path>\n";
         return 1;
     }
-    const std::string& uid = args[0];
+    const std::string uid = resolveUid(args[0]);
     const std::string& dst = args[1];
     std::ofstream f(dst, std::ios::binary);
     if (!f) {
@@ -1470,11 +1548,13 @@ int Cli::cmdTrigger(int argc, char** argv) {
     std::string handler = args.size() > 0 ? args[0] : "";
     std::string event = args.size() > 1 ? args[1] : "update";
     std::string uid = args.size() > 2 ? args[2] : "";
+    if (!uid.empty()) uid = resolveItemUid(uid);
     // allow the "trigger fire <handler> ..." form too
     if (handler == "fire" || handler == "-f") {
         handler = args.size() > 1 ? args[1] : "";
         event = args.size() > 2 ? args[2] : "update";
         uid = args.size() > 3 ? args[3] : "";
+        if (!uid.empty()) uid = resolveItemUid(uid);
     }
     if (args[0].rfind("--", 0) == 0 && args[0] != "--all") {
         std::cerr << "trigger: unknown option " << args[0] << "\n";
@@ -1526,6 +1606,7 @@ int Cli::cmdMarc(int argc, char** argv) {
     }
     if (base == "x") {
         std::string parent = optValue(args, "--parent", "0");
+        if (parent != "0") parent = resolveItemUid(parent);
         std::vector<std::string> rest;
         for (const auto& a : args)
             if (a.rfind("--", 0) != 0) rest.push_back(a);
@@ -1539,11 +1620,13 @@ int Cli::cmdMarc(int argc, char** argv) {
         return 1;
     }
     if (base == "c") {
+        resolveUids(args);
         Json report = api_->archiveCreate(volume_, archive, args, verbose,
                                           compression);
         std::cout << report.dumpPretty();
         return 0;
     }
+    resolveUids(args);
     Json report = api_->archiveAdd(volume_, archive, args, verbose,
                                    compression);
     std::cout << report.dumpPretty();
@@ -1584,7 +1667,7 @@ int Cli::cmdAnalyze(int argc, char** argv) {
         std::cerr << "analyze <uid>\n";
         return 1;
     }
-    Json out = api_->itemAnalyze(volume_, args[0]);
+    Json out = api_->itemAnalyze(volume_, resolveUid(args[0]));
     std::cout << out.dumpPretty();
     return 0;
 }
@@ -1595,7 +1678,8 @@ int Cli::cmdCite(int argc, char** argv) {
         std::cerr << "cite <uid> <doi|arxiv-id|isbn>\n";
         return 1;
     }
-    Json out = api_->itemCite(volume_, args[0], args[1]);
+    Json out = api_->itemCite(volume_, resolveUid(args[0]),
+                                args[1]);
     std::cout << out.dumpPretty();
     return 0;
 }
@@ -1612,6 +1696,7 @@ int Cli::cmdExport(int argc, char** argv) {
         std::cerr << "export <uid>... [--format bibtex|csl]\n";
         return 1;
     }
+    resolveUids(args);
     Json out = api_->itemExportCitation(volume_, args, format);
     std::cout << out.get("output").asString("");
     return 0;
