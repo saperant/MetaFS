@@ -152,7 +152,8 @@ Json metaPatchFromArgs(const std::vector<std::string>& metaArgs) {
 
 void Cli::usage() {
     std::cout
-        << "mfs - MetaFS command line tool\n\n"
+        << "mfs - MetaFS command line tool (version " << METAFS_VERSION
+        << ")\n\n"
            "usage: mfs [--volume vol] [--remote host:port] [--token tok] "
            "<command> [args]\n\n"
            "commands:\n"
@@ -216,7 +217,13 @@ void Cli::usage() {
            "  login <username>                     authenticate (network)\n"
            "  users register <user> <secret> [--admin] create a user (network)\n"
            "  busy format                           empty the volume (metabusy)\n"
-           "  quota [<user>] [--set <size>|unlimited] per-user usage and quota\n";
+           "  quota [<user>] [--set <size>|unlimited] per-user usage and quota\n"
+           "  version                               print the build version\n";
+}
+
+int Cli::cmdVersion() {
+    std::cout << "mfs " << METAFS_VERSION << "\n";
+    return 0;
 }
 
 int Cli::run(int argc, char** argv) {
@@ -330,6 +337,7 @@ int Cli::run(int argc, char** argv) {
                                           cargs.data());
         if (cmd == "quota") return cmdQuota(static_cast<int>(cargs.size()),
                                             cargs.data());
+        if (cmd == "version") return cmdVersion();
     } catch (const Error& e) {
         std::cerr << "mfs: " << e.what() << "\n";
         return 1;

@@ -779,6 +779,23 @@ def test_bug_volume_info_key(harness):
     print(f"✓ BUG TEST PASSED: Volume info uses key '{items_key}'")
 
 
+def test_version_command(harness):
+    """`mfs version` prints the build version with no storage configured."""
+    print("\n=== mfs version ===")
+
+    # Run with a deliberately unset environment: version must not need
+    # METAFS_ROOT/METAFS_DB or a created storage root.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("METAFS_ROOT", "METAFS_DB")}
+    result = subprocess.run([harness.mfs_cli, "version"], env=env,
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, f"mfs version failed: {result.stderr}"
+    import re
+    assert re.match(r"^mfs \d+\.\d+\.\d+(-[\w.]+(\+[\w.]+)?)?\n$",
+                   result.stdout), f"unexpected version output: {result.stdout!r}"
+    print(f"✓ mfs version PASSED: {result.stdout.strip()}")
+
+
 # =============================================================================
 # Test Runner
 # =============================================================================
@@ -809,6 +826,9 @@ def run_tests():
         # Bug detection tests
         ("BUG: Duplicate in same folder", test_bug_duplicate_in_same_folder),
         ("BUG: Volume info key", test_bug_volume_info_key),
+
+        # Build version
+        ("mfs version", test_version_command),
     ]
     
     passed = 0

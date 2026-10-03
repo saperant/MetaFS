@@ -6,6 +6,12 @@
 #include <string>
 #include <vector>
 
+// Build version from Git (see the top-level CMakeLists.txt): a vX.Y.Z
+// tag, or the next patch as -dev.N pre-release past it.
+#ifndef METAFS_VERSION
+#define METAFS_VERSION "0.1.0-dev"
+#endif
+
 namespace metafs {
 
 // The `mfs` CLI (milestone 2, network support in milestone 5): all
@@ -65,7 +71,8 @@ private:
     int cmdUsers(int argc, char** argv);
     int cmdBusy(int argc, char** argv);
     int cmdQuota(int argc, char** argv);
-
+    // `mfs version`: prints the build version, needs no API or storage
+    int cmdVersion();
     // `hist key [range] [buckets]` and `find -H key:` share this
     int printHistogram(const std::vector<std::string>& args);
 

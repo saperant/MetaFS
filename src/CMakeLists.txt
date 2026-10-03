@@ -69,6 +69,7 @@ add_library(metafs_cli
 )
 target_include_directories(metafs_cli PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_cli PUBLIC metafs_core metafs_accessapi)
+target_compile_definitions(metafs_cli PUBLIC METAFS_VERSION="${METAFS_VERSION}")
 metafs_warnings(metafs_cli)
 
 # Metadata extractors (built-in handlers + external command plugins)

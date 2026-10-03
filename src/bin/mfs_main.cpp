@@ -29,6 +29,17 @@ int main(int argc, char** argv) {
                 remote = a.substr(std::string("--remote=").size());
             }
         }
+        // `mfs version` answers before any API or storage root exists,
+        // so it works on an unconfigured machine.
+        for (int i = 1; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a.empty() || a[0] == '-') continue;
+            if (a == "version") {
+                std::cout << "mfs " << METAFS_VERSION << "\n";
+                return 0;
+            }
+            break;
+        }
         metafs::AccessApiPtr api;
         if (!remote.empty()) {
             auto colon = remote.rfind(':');
