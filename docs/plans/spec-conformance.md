@@ -11,6 +11,8 @@ the classification policy, and the current status.
 1. **Validate the extraction.** `docs/spec/README.md` maps each local page to
    its metafs.org URL. Spot-check the local pages against the upstream pages;
    drift there is a spec-fidelity issue, fixed in the extraction, not in code.
+   Done 2026: all 10 upstream pages were fetched and compared — see
+   "Extraction validation" below.
 2. **Automatable sweep.** `scripts/check_spec_conformance.py` encodes the
    automatable spec requirements as a data-driven table (`REQUIREMENTS`):
    CLI subcommands vs. the dispatch in `src/adapters/cli/Cli.cpp` (plus
@@ -61,6 +63,26 @@ Every finding is exactly one of:
 Normative reading order for conflicts: `handbook.md` and `quickreference.md`
 are normative for behavior; `rest-api.md` is explicitly preliminary;
 `cloud.md` is out of scope.
+
+## Extraction validation (metafs.org spot-check)
+
+All 10 upstream pages listed in `docs/spec/README.md` were fetched and
+compared against the local extraction:
+
+| Local file | Upstream | Result |
+|------------|----------|--------|
+| `overview.md` | metafs.org/ | matches |
+| `about.md` | /about.html | matches (prose condensed) |
+| `quickstart.md` | /start.html | matches |
+| `handbook.md` | /handbook.html | normative sections (§1–3, command tables, smart values) match verbatim; §4–13 intentionally condensed to "(summary)" |
+| `quickreference.md` | /reference.html | matches verbatim (local fixes two upstream typos: "distribtion", "metdata") |
+| `faq.md` | /faq.html | matches (condensed) |
+| `semantics.md` | /semantics.html | matches; feeds store under `semantics.<feed>` keys |
+| `programming.md` | /programming.html | query/aggregation ✓-tables match; note: upstream marks `$trunc` as *not* supported, the local extraction lists it unmarked among arithmetic operators |
+| `rest-api.md` | /rest.html | matches (both "preliminary") |
+| `cloud.md` | /cloud.html | matches (condensed); out of scope |
+
+No spec-extraction errors found that affect the conformance sweep.
 
 ## Current status
 
