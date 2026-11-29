@@ -187,7 +187,7 @@ TEST(access_find_distinct) {
     };
     putTagged("a.txt", {"red", "blue"});
     putTagged("b.txt", {"red"});
-    putTagged("c.txt", {"blue", "green"});
+    putTagged("c.txt", {"green"});
     Json query = Json::parse(R"({"tags":{"$distinct":1}})");
     Json rows = f.access->itemFind(adminCtx(), "alpha", query, "", false, 0,
                                    -1);

@@ -105,8 +105,9 @@ Json timings(const std::string& text) {
                           std::regex::icase);
     std::regex monOfYear("\\b(" + months + ")\\s+of\\s+([0-9]{4})\\b",
                          std::regex::icase);
-    std::regex ad(R"(\b([0-9]{1,4})\s*(?:A\.D\.|AD)\b)", std::regex::icase);
-    std::regex bc(R"(\b([0-9][0-9,]{0,8})\s*(?:B\.C\.|BC)\b)",
+    std::regex ad(R"(\b([0-9]{1,4})\s*(?:A\.D\.|AD)(?![A-Za-z]))",
+                  std::regex::icase);
+    std::regex bc(R"(\b([0-9][0-9,]{0,8})\s*(?:B\.C\.|BC)(?![A-Za-z]))",
                   std::regex::icase);
     std::regex year(R"(\b(1[0-9]{3}|20[0-9]{2})\b)");
     auto add = [&](const Json& e) {
