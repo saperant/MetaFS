@@ -80,7 +80,8 @@ add_library(metafs_extractors
   adapters/extractors/CommandTextProvider.cpp
   adapters/extractors/BuiltInTextProviders.cpp
   adapters/extractors/CommandCitationProvider.cpp
-  adapters/extractors/CommandSemanticsProvider.cpp)
+  adapters/extractors/CommandSemanticsProvider.cpp
+  adapters/extractors/BuiltInTextSemantics.cpp)
 target_include_directories(metafs_extractors PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(metafs_extractors PUBLIC metafs_core)
 if(METAFS_HAVE_ZLIB)

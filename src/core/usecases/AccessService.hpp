@@ -194,6 +194,10 @@ public:
     // analyzed by an external faces/objects/sentiment service. Without
     // one, itemAnalyze reports Errc::Invalid.
     void setSemanticsProvider(std::shared_ptr<extract::SemanticsProvider> sp);
+    // Built-in fallback semantics provider (spec semantics.md §2.1 text
+    // feeds), used by itemAnalyze when no external provider applies.
+    void setBuiltinSemanticsProvider(
+        std::shared_ptr<extract::SemanticsProvider> sp);
     // Run the semantics provider over an item's content and merge the
     // result under semantics.* (spec semantics.md). Requires write
     // access to the item; returns the updated metadata.
@@ -312,6 +316,7 @@ public:
 private:
     std::shared_ptr<extract::TextProvider> textProvider_;
     std::shared_ptr<extract::SemanticsProvider> semanticsProvider_;
+    std::shared_ptr<extract::SemanticsProvider> builtinSemanticsProvider_;
     std::shared_ptr<extract::CitationProvider> citationProvider_;
     Item loadItem(const std::string& vol, const std::string& uid);
     void checkRead(const AuthContext& ctx, const std::string& vol,

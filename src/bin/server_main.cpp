@@ -4,6 +4,7 @@
 #include "adapters/compress/ZlibCompressor.hpp"
 #include "adapters/extractors/BuiltInAudioFormats.hpp"
 #include "adapters/extractors/BuiltInTextProviders.hpp"
+#include "adapters/extractors/BuiltInTextSemantics.hpp"
 #include "adapters/extractors/CommandCitationProvider.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
 #include "adapters/sqlauth/SqlAuthenticator.hpp"
@@ -85,6 +86,8 @@ int main(int argc, char** argv) {
             metafs::extract::textProviderFromEnv()));
         if (auto sp = metafs::extract::semanticsProviderFromEnv())
             access->setSemanticsProvider(sp);
+        access->setBuiltinSemanticsProvider(
+            std::make_shared<metafs::extract::BuiltInTextSemantics>());
         if (auto cp = metafs::extract::citationProviderFromEnv())
             access->setCitationProvider(cp);
         auto thumbs = std::make_shared<metafs::ThumbService>(

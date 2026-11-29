@@ -2091,6 +2091,11 @@ void AccessService::setSemanticsProvider(
     semanticsProvider_ = std::move(sp);
 }
 
+void AccessService::setBuiltinSemanticsProvider(
+    std::shared_ptr<extract::SemanticsProvider> sp) {
+    builtinSemanticsProvider_ = std::move(sp);
+}
+
 Json AccessService::itemAnalyze(const AuthContext& ctx,
                                 const std::string& vol,
                                 const std::string& uid) {
@@ -2099,12 +2104,17 @@ Json AccessService::itemAnalyze(const AuthContext& ctx,
     checkWrite(ctx, vol, item);
     if (item.isFolder() || item.deleted())
         throw Error(Errc::Invalid, "folders cannot be analyzed");
-    if (!semanticsProvider_ || !semanticsProvider_->applies(item.mime()))
+    const extract::SemanticsProvider* sp = nullptr;
+    if (semanticsProvider_ && semanticsProvider_->applies(item.mime()))
+        sp = semanticsProvider_.get();
+    else if (builtinSemanticsProvider_ &&
+             builtinSemanticsProvider_->applies(item.mime()))
+        sp = builtinSemanticsProvider_.get();
+    if (!sp)
         throw Error(Errc::Invalid,
                     "no semantics provider for " + item.mime());
     std::vector<uint8_t> data = storage_->readAll(vol, item.hash());
-    Json result = semanticsProvider_->analyze(data.data(), data.size(),
-                                              item.mime());
+    Json result = sp->analyze(data.data(), data.size(), item.mime());
     if (!result.isObject() || result.object().empty())
         throw Error(Errc::Invalid, "analysis produced no semantics");
     Json patch = Json::makeObject();

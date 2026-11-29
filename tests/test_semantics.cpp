@@ -1,4 +1,5 @@
 #include "TestMain.hpp"
+#include "adapters/extractors/BuiltInTextSemantics.hpp"
 #include "adapters/extractors/CommandSemanticsProvider.hpp"
 #include "adapters/localstorage/LocalStorage.hpp"
 #include "adapters/sqlitedb/SqliteDatabase.hpp"
@@ -168,6 +169,89 @@ TEST(credentials_from_directory_key_file) {
         ::unsetenv("XDG_CONFIG_HOME");
     else
         ::setenv("XDG_CONFIG_HOME", oldXdg.c_str(), 1);
+}
+
+TEST(builtin_text_semantics_feeds) {
+    Fixture f;
+    f.access->setBuiltinSemanticsProvider(
+        std::make_shared<extract::BuiltInTextSemantics>());
+    std::string text =
+        "On April 5th 2014, Akira Kurosawa won 10 awards at the festival. "
+        "It was a good and wonderful day full of love. The war was "
+        "terrible. Long ago, in 20 B.C., and also on 2006/03/22. "
+        "The project cost 100 USD and 2.5% more, about 10kg of material.";
+    std::string uid = f.put("note.txt", text, "text/plain");
+    Json meta = f.access->itemAnalyze(f.ctx, "v", uid);
+    Json sem = meta.get("semantics");
+    CHECK(sem.isObject());
+
+    // timings: 2014-04-05, 2006-03-22, 20 B.C. (year -19)
+    Json tim = sem.get("timings");
+    CHECK(tim.isArray());
+    bool saw2014 = false, saw2006 = false, sawBC = false;
+    for (const auto& e : tim.array()) {
+        if (e.get("year").asInt(0) == 2014 && e.get("month").asInt(0) == 4 &&
+            e.get("day").asInt(0) == 5)
+            saw2014 = true;
+        if (e.get("year").asInt(0) == 2006 && e.get("month").asInt(0) == 3 &&
+            e.get("day").asInt(0) == 22)
+            saw2006 = true;
+        if (e.get("year").asInt(0) == -19) sawBC = true;
+    }
+    CHECK(saw2014);
+    CHECK(saw2006);
+    CHECK(sawBC);
+
+    // quantities: 100 USD currency, 2.5% percent, 10kg mass
+    Json qs = sem.get("quantities");
+    CHECK(qs.isArray());
+    bool sawUsd = false, sawPct = false, sawKg = false;
+    for (const auto& e : qs.array()) {
+        if (e.get("type").asString() == "currency" &&
+            e.get("unit").asString() == "USD" &&
+            e.get("quantity").asNumber(0) == 100)
+            sawUsd = true;
+        if (e.get("type").asString() == "percent" &&
+            e.get("percent").asNumber(0) == 2.5)
+            sawPct = true;
+        if (e.get("type").asString() == "mass" &&
+            e.get("unit").asString() == "kilogram" &&
+            e.get("quantity").asNumber(0) == 10)
+            sawKg = true;
+    }
+    CHECK(sawUsd);
+    CHECK(sawPct);
+    CHECK(sawKg);
+
+    // entities: Akira Kurosawa as individual
+    Json ents = sem.get("entities");
+    CHECK(ents.isArray());
+    bool sawAkira = false;
+    for (const auto& e : ents.array()) {
+        if (e.get("name").asString() == "Akira Kurosawa" &&
+            e.get("type").asString() == "individual")
+            sawAkira = true;
+    }
+    CHECK(sawAkira);
+
+    // sentiments: 3 positive vs 1 negative -> positive
+    Json sent = sem.get("sentiments");
+    CHECK(sent.isObject());
+    CHECK_EQ(sent.get("polarity").get("conclusion").asString(),
+             std::string("positive"));
+
+    // topics: war and love present, normalized to 1.0 max
+    Json top = sem.get("topics");
+    CHECK(top.isObject());
+    CHECK(top.contains("war"));
+    CHECK(top.contains("love"));
+    CHECK_EQ(top.get("love").asNumber(0), 1.0);
+}
+
+TEST(builtin_text_semantics_not_applicable_to_images) {
+    extract::BuiltInTextSemantics b;
+    CHECK(b.applies("text/plain"));
+    CHECK(!b.applies("image/jpeg"));
 }
 
 int main() { return metatest::runAll("semantics"); }

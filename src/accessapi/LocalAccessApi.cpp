@@ -7,6 +7,7 @@
 #include "adapters/extractors/BuiltInTextProviders.hpp"
 #include "adapters/extractors/CommandTextProvider.hpp"
 #include "adapters/extractors/BuiltInExtractors.hpp"
+#include "adapters/extractors/BuiltInTextSemantics.hpp"
 #include "adapters/geo/GeonamesLookup.hpp"
 #include "adapters/geo/NominatimLookup.hpp"
 #include "adapters/triggers/CommandTriggers.hpp"
@@ -80,6 +81,8 @@ LocalAccessApi::LocalAccessApi(Options opts) {
         extract::defaultTextProviders(extract::textProviderFromEnv()));
     if (auto sp = extract::semanticsProviderFromEnv())
         access_->setSemanticsProvider(sp);
+    access_->setBuiltinSemanticsProvider(
+        std::make_shared<extract::BuiltInTextSemantics>());
     if (auto cp = extract::citationProviderFromEnv())
         access_->setCitationProvider(cp);
     // Thumbnails (spec handbook 9, `thumb.*`): built-in image handler,
