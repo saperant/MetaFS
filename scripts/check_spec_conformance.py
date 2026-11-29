@@ -185,7 +185,7 @@ REQUIREMENTS = [
          req="storage sizes ZB/ZiB..YB/YiB (1024^7, 1024^8)",
          kind="file", target=SMART,
          patterns=[r'\{"zb"', r'\{"yb"'],
-         expect="gap", note="ZB/YB units not in the table (SmartValues.cpp)"),
+         expect="pass", note="fixed in #37"),
     dict(id="S05", spec="quickref Smart Values (large numbers 1K..1.5Y)",
          req="large numbers K,M,G,T,P,E,Z,Y (1000^n)",
          kind="file", target=SMART,

@@ -391,6 +391,11 @@ TEST(access_reput_same_content_refreshes_in_place) {
 TEST(smart_values_storage_and_numbers) {
     CHECK_EQ(parseSmartValue("10MB").asNumber(), 10.0 * 1024 * 1024);
     CHECK_EQ(parseSmartValue("1.5KB").asNumber(), 1.5 * 1024);
+    CHECK_EQ(parseSmartValue("7ZB").asNumber(), 7.0 * 1024 * 1024 * 1024 *
+                                                   1024 * 1024 * 1024 * 1024);
+    CHECK_EQ(parseSmartValue("1.5YB").asNumber(), 1.5 * 1024 * 1024 * 1024 *
+                                                   1024 * 1024 * 1024 * 1024 *
+                                                   1024);
     CHECK_EQ(parseSmartValue("5M").asNumber(), 5e6);
     CHECK_EQ(parseSmartValue("20%").asNumber(), 0.2);
     CHECK_EQ(parseSmartValue("42").asNumber(), 42.0);
