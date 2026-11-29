@@ -89,17 +89,18 @@ No spec-extraction errors found that affect the conformance sweep.
 Latest sweep: **65 requirements, 57 pass, 8 gap, 0 expectation mismatches**
 (run `python3 scripts/check_spec_conformance.py --strict` for the live table).
 
-Known gaps (all recorded in the script with `expect="gap"`):
+Known gaps (all recorded in the script with `expect="gap"`, each with a
+tracking issue):
 
 - `S04` — storage units ZB/YB (1024^7, 1024^8) missing from the smart-value
-  table in `SmartValues.cpp` (KB..EB are present).
+  table in `SmartValues.cpp` (KB..EB are present). → [#37](https://github.com/saperant/MetaFS/issues/37)
 - `A03` — not all programming.md expression operators (`$cmp`, `$abs`, …)
-  are implemented in the aggregation engine.
-- `R04` — `$distinct` on array keys in REST `find` (rest-api.md §3.1).
+  are implemented in the aggregation engine. → [#38](https://github.com/saperant/MetaFS/issues/38)
+- `R04` — `$distinct` on array keys in REST `find` (rest-api.md §3.1). → [#39](https://github.com/saperant/MetaFS/issues/39)
 - `E02`–`E06` — semantic feeds entities / timings / quantities / sentiments /
-  topics (semantics.md §2.1; only locations are implemented).
+  topics (semantics.md §2.1; only locations are implemented). → [#40](https://github.com/saperant/MetaFS/issues/40)
 
-Documented deviations:
+Documented deviations (tracking issue [#41](https://github.com/saperant/MetaFS/issues/41)):
 
 - `V01` — volume names: the spec maps invalid characters to lowercase /
   truncates; the implementation lowercases and then *rejects* names outside
