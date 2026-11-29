@@ -62,6 +62,18 @@ This directory contains helper scripts for setting up and using MetaFS in a deve
    make uninstall
    ```
 
+## Spec Conformance
+
+Check the implementation against the extracted metafs.org specification
+(`docs/spec/`):
+
+```bash
+python3 scripts/check_spec_conformance.py            # report
+python3 scripts/check_spec_conformance.py --strict   # fail on drift from recorded expectations
+```
+
+See `docs/plans/spec-conformance.md` for the method and current status.
+
 ## Environment Variables
 
 The development environment uses the following variables (defined in `.env`):

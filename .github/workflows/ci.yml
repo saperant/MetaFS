@@ -39,6 +39,36 @@ jobs:
       - name: Run unit tests
         run: ctest --test-dir build --output-on-failure
 
+  # Spec conformance: check the implementation against the extracted
+  # metafs.org specification (docs/spec/). --strict fails on any
+  # requirement whose status drifted from its recorded expectation.
+  spec-conformance:
+    name: Spec conformance sweep
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            libsqlite3-dev \
+            libssl-dev \
+            zlib1g-dev \
+            pkg-config \
+            libfuse3-dev
+
+      - name: Configure and build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Run spec conformance sweep (strict)
+        run: python3 scripts/check_spec_conformance.py --strict --binary build/src/mfs
+
   # Python e2e suites: the persona workflows over the real CLI, FUSE
   # mounts (the runner VMs allow unprivileged FUSE), the network server
   # and the web server. The Postgres suites live in their own job.
