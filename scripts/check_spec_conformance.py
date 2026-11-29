@@ -265,7 +265,7 @@ REQUIREMENTS = [
     dict(id="R04", spec="rest-api.md §3.1 ($distinct)",
          req="$distinct on array keys in find",
          kind="dir", target=SRC, patterns=[r'"\$distinct"'],
-         expect="gap", note="$distinct not implemented (rest-api.md §3.1)"),
+         expect="pass", note="implemented in itemFind (spec gap R04, #39)"),
     dict(id="R05", spec="rest-api.md §4 content access",
          req="GET /{volume}/files/{uid} content (plus thumb/gallery)",
          kind="file", target=WEB,

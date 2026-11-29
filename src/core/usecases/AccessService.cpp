@@ -1229,7 +1229,22 @@ Json AccessService::itemFind(const AuthContext& ctx, const std::string& vol,
                              const Json& query, const std::string& sortKey,
                              bool descending, int64_t skip, int64_t limit) {
     requireVolume(vol);
-    Query q(expandLocationQuery(query));
+    Json matchQuery = query;
+    std::vector<std::string> distinctKeys;
+    if (query.isObject()) {
+        for (const auto& kv : query.object()) {
+            if (kv.second.isObject() && kv.second.contains("$distinct")) {
+                distinctKeys.push_back(kv.first);
+                Json cond = kv.second;
+                cond.remove("$distinct");
+                if (cond.size() == 0)
+                    matchQuery.remove(kv.first);
+                else
+                    matchQuery.set(kv.first, cond);
+            }
+        }
+    }
+    Query q(expandLocationQuery(matchQuery));
     std::vector<Json> hits;
     // Per-key index fast path (personas P2 13): a single-key equality
     // query on an indexed key skips the full-volume scan.
@@ -1268,6 +1283,41 @@ Json AccessService::itemFind(const AuthContext& ctx, const std::string& vol,
             meta.set("uid", item.uid());
             hits.push_back(meta);
         }
+    }
+    if (!distinctKeys.empty()) {
+        const std::string& key = distinctKeys.front();
+        std::map<std::string, Json> vals;
+        std::map<std::string, int64_t> counts;
+        for (const auto& h : hits) {
+            Json v = h.getPath(key);
+            std::vector<Json> elems;
+            if (v.isArray())
+                elems = v.array();
+            else if (!v.isNull())
+                elems.push_back(v);
+            for (const auto& e : elems) {
+                std::string id = e.dump();
+                if (vals.count(id) == 0) vals[id] = e;
+                ++counts[id];
+            }
+        }
+        std::vector<std::pair<Json, int64_t>> rows;
+        for (const auto& kv : vals)
+            rows.emplace_back(kv.second, counts[kv.first]);
+        std::stable_sort(rows.begin(), rows.end(),
+                         [](const std::pair<Json, int64_t>& a,
+                            const std::pair<Json, int64_t>& b) {
+                             if (a.second != b.second) return a.second > b.second;
+                             return a.first.dump() < b.first.dump();
+                         });
+        Json out = Json::makeArray();
+        for (const auto& r : rows) {
+            Json row = Json::makeObject();
+            row.set(key, r.first);
+            row.set("count", static_cast<double>(r.second));
+            out.push(row);
+        }
+        return out;
     }
     if (!sortKey.empty()) {
         std::stable_sort(hits.begin(), hits.end(),

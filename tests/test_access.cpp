@@ -169,6 +169,41 @@ TEST(access_item_query_find) {
     CHECK_EQ(limited.size(), size_t(1));
 }
 
+TEST(access_find_distinct) {
+    Fixture f;
+    f.access->volumeCreate(adminCtx(), "alpha");
+    auto putTagged = [&](const std::string& name, std::vector<std::string> ts) {
+        std::string content = name;
+        Json m = f.access->itemPut(adminCtx(), "alpha", "0", name,
+                                   reinterpret_cast<const uint8_t*>(
+                                       content.data()),
+                                   static_cast<int64_t>(content.size()), "");
+        Json patch = Json::makeObject();
+        Json arr = Json::makeArray();
+        for (const auto& t : ts) arr.push(t);
+        patch.set("tags", arr);
+        f.access->itemMetaSet(adminCtx(), "alpha", m.get("uid").asString(),
+                              patch, {}, 0);
+    };
+    putTagged("a.txt", {"red", "blue"});
+    putTagged("b.txt", {"red"});
+    putTagged("c.txt", {"blue", "green"});
+    Json query = Json::parse(R"({"tags":{"$distinct":1}})");
+    Json rows = f.access->itemFind(adminCtx(), "alpha", query, "", false, 0,
+                                   -1);
+    CHECK_EQ(rows.size(), size_t(3));
+    CHECK_EQ(rows.array()[0].get("tags").asString(), std::string("red"));
+    CHECK_EQ(rows.array()[0].get("count").asInt(), int64_t(2));
+    CHECK_EQ(rows.array()[1].get("count").asInt(), int64_t(1));
+    CHECK_EQ(rows.array()[2].get("count").asInt(), int64_t(1));
+    // $distinct combined with another filter key
+    Json filtered = Json::parse(
+        R"({"name":"a.txt","tags":{"$distinct":1}})");
+    Json frows = f.access->itemFind(adminCtx(), "alpha", filtered, "", false,
+                                    0, -1);
+    CHECK_EQ(frows.size(), size_t(2));
+}
+
 TEST(access_fts) {
     Fixture f;
     f.access->volumeCreate(adminCtx(), "alpha");
