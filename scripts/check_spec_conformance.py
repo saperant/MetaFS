@@ -16,9 +16,11 @@ the expectation was not updated).
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -396,9 +398,15 @@ def main():
     help_text = None
     if binary and Path(binary).exists():
         try:
+            env = dict(os.environ)
+            tmp = tempfile.mkdtemp(prefix="metafs-sweep-")
+            env["METAFS_ROOT"] = tmp
+            env["METAFS_DB"] = os.path.join(tmp, "m.db")
             out = subprocess.run([binary, "help"], capture_output=True,
-                                 text=True, timeout=10)
-            help_text = out.stdout + out.stderr
+                                 text=True, timeout=10, env=env)
+            text = out.stdout + out.stderr
+            if "commands:" in text:
+                help_text = text
         except (OSError, subprocess.SubprocessError):
             help_text = None
 

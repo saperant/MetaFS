@@ -1286,13 +1286,13 @@ Json AccessService::itemFind(const AuthContext& ctx, const std::string& vol,
                              const Json& query, const std::string& sortKey,
                              bool descending, int64_t skip, int64_t limit) {
     requireVolume(vol);
-    Json matchQuery = query;
+    Json matchQuery = aggDeepCopy(query);
     std::vector<std::string> distinctKeys;
     if (query.isObject()) {
         for (const auto& kv : query.object()) {
             if (kv.second.isObject() && kv.second.contains("$distinct")) {
                 distinctKeys.push_back(kv.first);
-                Json cond = kv.second;
+                Json cond = aggDeepCopy(kv.second);
                 cond.remove("$distinct");
                 if (cond.size() == 0)
                     matchQuery.remove(kv.first);
