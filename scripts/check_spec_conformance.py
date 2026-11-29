@@ -247,7 +247,7 @@ REQUIREMENTS = [
                    r'"\$multiply"', r'"\$divide"', r'"\$mod"', r'"\$pow"',
                    r'"\$sqrt"', r'"\$ceil"', r'"\$floor"', r'"\$trunc"',
                    r'"\$concat"', r'"\$substr"', r'"\$toLower"', r'"\$toUpper"'],
-         expect="gap", note="not all expression operators implemented in core"),
+         expect="pass", note="expression operators completed in exprValue (#38)"),
     # --- REST API: rest-api.md ---
     dict(id="R01", spec="rest-api.md §2 volumes",
          req="GET / lists volumes", kind="file", target=WEB,

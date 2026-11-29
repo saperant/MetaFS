@@ -261,6 +261,48 @@ TEST(agg_arithmetic_and_string_expressions) {
     CHECK(threw);
 }
 
+TEST(agg_expression_operators) {
+    Fixture f;
+    f.put("a.txt", "aaa");  // size 3
+    Json pipeline = Json::parse(R"([
+        {"$project": {
+            "abs":   {"$abs": {"$literal": -3.5}},
+            "ceil":  {"$ceil": {"$literal": 3.2}},
+            "floor": {"$floor": {"$literal": 3.8}},
+            "trunc": {"$trunc": {"$literal": -3.8}},
+            "sqrt":  {"$sqrt": {"$literal": 16}},
+            "pow":   {"$pow": [{"$literal": 2}, "$size"]},
+            "mod":   {"$mod": [{"$literal": 10}, {"$literal": 3}]},
+            "exp":   {"$exp": {"$literal": 0}},
+            "ln":    {"$ln": {"$literal": 1}},
+            "log":   {"$log": [{"$literal": 8}, {"$literal": 2}]},
+            "log10": {"$log10": {"$literal": 100}},
+            "cmpN":  {"$cmp": [{"$literal": 1}, {"$literal": 2}]},
+            "cmpS":  {"$cmp": [{"$literal": "b"}, {"$literal": "a"}]},
+            "cmpE":  {"$cmp": ["$size", {"$literal": 3}]},
+            "sub":   {"$substr": ["$name", {"$literal": 0}, {"$literal": 1}]}
+        }}
+    ])");
+    Json out = f.access->itemAggregate(f.ctx, "v", pipeline);
+    CHECK_EQ(out.size(), size_t(1));
+    Json row = out.array()[0];
+    CHECK_EQ(row.get("abs").asNumber(0), 3.5);
+    CHECK_EQ(row.get("ceil").asNumber(0), 4.0);
+    CHECK_EQ(row.get("floor").asNumber(0), 3.0);
+    CHECK_EQ(row.get("trunc").asNumber(0), -3.0);
+    CHECK_EQ(row.get("sqrt").asNumber(0), 4.0);
+    CHECK_EQ(row.get("pow").asNumber(0), 8.0);
+    CHECK_EQ(row.get("mod").asNumber(0), 1.0);
+    CHECK_EQ(row.get("exp").asNumber(0), 1.0);
+    CHECK_EQ(row.get("ln").asNumber(0), 0.0);
+    CHECK_EQ(row.get("log").asNumber(0), 3.0);
+    CHECK_EQ(row.get("log10").asNumber(0), 2.0);
+    CHECK_EQ(row.get("cmpN").asNumber(0), -1.0);
+    CHECK_EQ(row.get("cmpS").asNumber(0), 1.0);
+    CHECK_EQ(row.get("cmpE").asNumber(0), 0.0);
+    CHECK_EQ(row.get("sub").asString(), std::string("a"));
+}
+
 TEST(agg_sample_stage) {
     Fixture f;
     // distinct content per file: uids are content hashes, so identical

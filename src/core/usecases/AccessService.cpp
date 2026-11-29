@@ -4,6 +4,7 @@
 #include <atomic>
 #include <random>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -139,6 +140,62 @@ Json exprValue(const Json& e, const Json& doc) {
                 for (const auto& a : arg.array())
                     r += exprValue(a, doc).asString("");
                 return Json(r);
+            }
+            if (op == "$abs")
+                return Json(std::fabs(exprValue(arg, doc).asNumber(0)));
+            if (op == "$ceil")
+                return Json(std::ceil(exprValue(arg, doc).asNumber(0)));
+            if (op == "$floor")
+                return Json(std::floor(exprValue(arg, doc).asNumber(0)));
+            if (op == "$trunc")
+                return Json(std::trunc(exprValue(arg, doc).asNumber(0)));
+            if (op == "$sqrt")
+                return Json(std::sqrt(exprValue(arg, doc).asNumber(0)));
+            if (op == "$exp")
+                return Json(std::exp(exprValue(arg, doc).asNumber(0)));
+            if (op == "$ln")
+                return Json(std::log(exprValue(arg, doc).asNumber(0)));
+            if (op == "$log10")
+                return Json(std::log10(exprValue(arg, doc).asNumber(0)));
+            if (op == "$mod" && arg.isArray() && arg.size() == 2) {
+                double d = exprValue(arg.array()[1], doc).asNumber(0);
+                if (d == 0) throw Error(Errc::Invalid, "$mod by zero");
+                return Json(std::fmod(exprValue(arg.array()[0], doc).asNumber(0), d));
+            }
+            if (op == "$pow" && arg.isArray() && arg.size() == 2)
+                return Json(std::pow(exprValue(arg.array()[0], doc).asNumber(0),
+                                     exprValue(arg.array()[1], doc).asNumber(0)));
+            if (op == "$log" && arg.isArray() && arg.size() == 2) {
+                double b = exprValue(arg.array()[1], doc).asNumber(0);
+                if (b <= 0 || b == 1)
+                    throw Error(Errc::Invalid, "invalid $log base");
+                return Json(std::log(exprValue(arg.array()[0], doc).asNumber(0)) /
+                            std::log(b));
+            }
+            if (op == "$cmp" && arg.isArray() && arg.size() == 2) {
+                Json a = exprValue(arg.array()[0], doc);
+                Json b = exprValue(arg.array()[1], doc);
+                double r;
+                if (a.isString() && b.isString()) {
+                    int c = a.asString().compare(b.asString());
+                    r = c < 0 ? -1.0 : (c > 0 ? 1.0 : 0.0);
+                } else {
+                    double x = a.asNumber(0);
+                    double y = b.asNumber(0);
+                    r = x < y ? -1.0 : (x > y ? 1.0 : 0.0);
+                }
+                return Json(r);
+            }
+            if (op == "$substr" && arg.isArray() && arg.size() == 3) {
+                std::string s = exprValue(arg.array()[0], doc).asString("");
+                int64_t pos = exprValue(arg.array()[1], doc).asInt(0);
+                int64_t len = exprValue(arg.array()[2], doc).asInt(0);
+                if (pos < 0) pos = 0;
+                if (pos > static_cast<int64_t>(s.size()))
+                    pos = static_cast<int64_t>(s.size());
+                if (len < 0) len = 0;
+                return Json(s.substr(static_cast<size_t>(pos),
+                                     static_cast<size_t>(len)));
             }
             break;
         }
